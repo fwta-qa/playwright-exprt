@@ -16,10 +16,12 @@ Every script, the test files it runs, whether it is safe on the live site, and a
 
 | Script | Test files it runs | Safe on live? | Time |
 |--------|--------------------|---------------|------|
-| `npm run test:exprt` | `exprt-al-autofill`, then `exprt-admin-approval`, then `exprt-evdr-submission` (3 tests) | **No**: creates 1 application (submits it if `SUBMIT_APPLICATION=true`), approves and pays for it, submits its worker through eVDR; demo only | not measured |
+| `npm run test:exprt` | `exprt-al-autofill`, then `exprt-admin-approval`, then `exprt-evdr-submission` (3 tests, one report) | **No**: creates 1 application (submits it if `SUBMIT_APPLICATION=true`), approves and pays for it, submits its worker through eVDR; demo only | not measured |
 | `npm run test:exprt:headed` | Same as `test:exprt` | **No** | not measured |
 
 ### One feature at a time
+
+The scripts below run one test file only (`--no-deps`), without the tests before it.
 
 | Script | Test files it runs | Safe on live? | Time |
 |--------|--------------------|---------------|------|
@@ -32,6 +34,7 @@ Every script, the test files it runs, whether it is safe on the live site, and a
 | Script | What it does | Safe on live? | Time |
 |--------|--------------|---------------|------|
 | `npm run test:exprt:list` | Lists every test without running it | **Yes** | a few seconds |
+| `npm run test:exprt:unit` | Unit tests for the report naming and clean-up rules (`reporters/*.unit.test.js`). No browser, no site, no settings. | **Yes** | about 1 s |
 | `npm run test:exprt:ui` | Opens Playwright's interactive UI runner | Depends on what you run | — |
 | `npm run report:exprt` | Opens the interactive report of the last run | **Yes** | instant |
 
@@ -89,6 +92,8 @@ The tests read these variables from `.env`. `env.example` has every one of them 
 | `DECOY_OTP_CODE` | The fixed 6-digit OTP the environment accepts (default `122222`). |
 | `USE_2FA` | `true` only if the login page needs a click on "Login Via 2FA Code" before the OTP boxes appear (default `false`). |
 | `SLOW_NETWORK` | Multiplies every wait and the test time limit, for example `1.5` or `2` on a slow connection (default `1`). |
+| `OPEN_REPORT` | `true` (default) opens the run's report in your browser when the run ends. `false` turns it off. Never opens in CI. |
+| `REPORT_KEEP`, `REPORT_MAX_AGE_DAYS` | Local report clean-up: reports kept per command (default `10`) and the maximum age in days (default `30`). `0` turns a limit off. |
 | `COMPANY_NAME` | The company to pick after login. |
 | `MODULE_NAME` | The module tile the employer opens (default `EXPRT`). |
 | `MODULE_NAME_ADMIN` | The tile officers open after login (`Genesis`, the gateway into the SANSOLS admin area). |
@@ -149,19 +154,24 @@ playwright-exprt/
 │   └── exprt-evdr-submission.test.js    ← eVDR: employer submits the worker, then the JIMS HQ officer submits it
 ├── helpers/
 │   ├── login-helpers.js                 ← SSO login and OTP, company and module selection, officer login
-│   └── qa-api-helpers.js                ← QA Tools API: REQUIRED officer lookup, Promote Proforma
-├── reporters/
-│   └── pdf-summary-reporter.js          ← writes test-results/qa-report.html and QA-Report.pdf
+│   ├── qa-api-helpers.js                ← QA Tools API: REQUIRED officer lookup, Promote Proforma
+│   └── test-case.js                     ← testCase(), recordTestData() and attachScreenshot() for the report
+├── reporters/                           ← the same files as HAVEN's reporters/
+│   ├── file-report.js                   ← writes one report per run (all the tests the command ran)
+│   ├── report-name.js                   ← names the report folder after the npm script
+│   ├── report-cleanup.js                ← keeps the newest 10 reports per command, none older than 30 days
+│   └── *.unit.test.js                   ← unit tests for the naming and clean-up rules (npm run test:exprt:unit)
 ├── .test-state/                         ← application ids handed from one test to the next (not in git)
-├── test-results/                        ← screenshots, traces, videos and the PDF summary (wiped every run, not in git)
-├── playwright-report/                   ← interactive report for the last run
-├── playwright.config.js                 ← projects, time limit, reporters, trace and video settings
+├── reports/                             ← one report per run, in a folder per command, newest 10 each (not in git)
+├── playwright-report/                   ← interactive report for the last run (not in git)
+├── test-results/                        ← traces and videos of failed tests (wiped every run, not in git)
+├── playwright.config.js                 ← projects, run order, time limit, report and screenshot settings
 ├── gmail-auth.js, debug-gmail.js        ← optional Gmail OTP helpers (only for DECOY_OTP=false)
 ├── env.example
 └── .env                                 ← your settings (not in git)
 ```
 
-The tests run as three Playwright projects: `autofill`, `admin` and `evdr`. They are **not** linked with `dependencies`, so `npm run test:exprt:admin` runs only the admin test. `npm run test:exprt` runs the three in business order by chaining three commands in `package.json` (`test:exprt:autofill && test:exprt:admin && test:exprt:evdr`); if one fails, the next does not start.
+The tests run as three Playwright projects in business order: `autofill`, then `admin` (depends on `autofill`), then `evdr` (depends on `admin`). `npm run test:exprt` runs all three in one Playwright run, so they end up in one report; if one fails, the next is not run and shows as **NOT RUN**. The single-feature scripts use `--no-deps`, so `npm run test:exprt:admin` runs only the admin test.
 
 ---
 
@@ -183,13 +193,13 @@ When there is one, the pipeline needs the same setup as HAVEN:
 
 ## What the Test Checks
 
-The tests don't have test case IDs or tags yet. Each file is one long test that runs the whole flow.
+Each file is one long test that runs the whole flow.
 
 ### `exprt-al-autofill.test.js` (`npm run test:exprt:autofill`)
 
 | ID | Test | Tag | Expected result |
 |----|------|-----|-----------------|
-| — | Login, click module to open new tab, and start AL creation | — | The employer logs in, opens EXPRT, and fills in every step of the AL application. Each step saves, and the application is submitted when `SUBMIT_APPLICATION=true`. |
+| TC-AL-001 | Verify able to fill in and submit an AL application | `@autofill` | The employer logs in, opens EXPRT, and fills in every step of the AL application. Each step saves, and the application is submitted when `SUBMIT_APPLICATION=true`. |
 
 What it fills in:
 - Login with the OTP, then company and module selection
@@ -211,7 +221,7 @@ The Application No. and ID are saved right after the application is created (so 
 
 | ID | Test | Tag | Expected result |
 |----|------|-----|-----------------|
-| — | Walk the application through the full officer approval chain | — | Every REQUIRED officer reviews and accepts their stage, Promote Proforma skips the waiting period, and the employer pays through the FWTA Payment Portal until "Payment Successful". |
+| TC-ADMIN-001 | Verify able to approve an AL application through every officer stage and pay | `@admin` | Every REQUIRED officer reviews and accepts their stage, Promote Proforma skips the waiting period, and the employer pays through the FWTA Payment Portal until "Payment Successful". |
 
 Before each stage the QA Tools API (`/qa/approval/waiting/{id}`) is asked which officer is REQUIRED, and the test logs in as that officer in a fresh browser. The stages, in order:
 
@@ -234,7 +244,7 @@ With `ADMIN_ACCEPT_REVIEW=false` each stage stops after Save, so the review form
 
 | ID | Test | Tag | Expected result |
 |----|------|-----|-----------------|
-| — | Submit a worker through eVDR on both the employer and admin side | — | The employer adds the worker's Visa Form to the list and submits it with the declaration; the JIMS HQ officer then finds it on the EVDR tab and submits it. |
+| TC-EVDR-001 | Verify able to submit a worker through eVDR as the employer and the officer | `@evdr` | The employer adds the worker's Visa Form to the list and submits it with the declaration; the JIMS HQ officer then finds it on the EVDR tab and submits it. |
 
 Employer side:
 1. Logs in, opens the **eVDR** tile, then goes to the EXPAT page (the tile opens the NRE menu)
@@ -273,7 +283,7 @@ None recorded yet.
 
 | Command | What it does |
 |---|---|
-| `npm run test:exprt` | The whole flow in business order: employer application, then officer approval and payment, then eVDR. Stops at the first test that fails. Demo only. |
+| `npm run test:exprt` | The whole flow in business order, in one run and one report: employer application, then officer approval and payment, then eVDR. A test whose earlier test failed is not run. Demo only. |
 | `npm run test:exprt:headed` | Same as `npm run test:exprt`, with a visible browser (the admin test opens one browser window per officer) |
 | `npm run test:exprt:autofill` | Runs `exprt-al-autofill.test.js` only: the employer AL application. Submits only with `SUBMIT_APPLICATION=true`. |
 | `npm run test:exprt:autofill:headed` | Same as above, with a visible browser |
@@ -282,6 +292,7 @@ None recorded yet.
 | `npm run test:exprt:evdr` | Runs `exprt-evdr-submission.test.js` only: the eVDR submission on the employer and officer side. Needs an approved and paid application. |
 | `npm run test:exprt:evdr:headed` | Same as above, with a visible browser |
 | `npm run test:exprt:list` | Lists every test in `test-files/` without running them |
+| `npm run test:exprt:unit` | Runs the unit tests for the report naming and clean-up rules. Needs no browser, site or `.env`. About 1 second. |
 | `npm run test:exprt:ui` | Opens Playwright's interactive UI runner |
 | `npm run report:exprt` | Opens the HTML report from the last run in your browser |
 
@@ -291,22 +302,61 @@ Every `:headed` script is its base script plus `--headed`. The time limit is in 
 
 ## Test Reports
 
-Every run writes:
+EXPRT uses the same report as HAVEN (the files in `reporters/` are identical).
 
-| Output | Where | What it is |
+### One report per run
+
+Every command writes **one report** covering all the tests it ran. It is saved in a folder named after the npm script:
+
+| Command | Report |
+|---|---|
+| `npm run test:exprt` | `reports/test-exprt/<date_time>.html` (autofill, admin approval and eVDR: 3 tests) |
+| `npm run test:exprt:autofill` | `reports/test-exprt-autofill/<date_time>.html` |
+| `npm run test:exprt:admin` | `reports/test-exprt-admin/<date_time>.html` |
+| `npm run test:exprt:evdr` | `reports/test-exprt-evdr/<date_time>.html` |
+| `npx playwright test …` (no npm script) | `reports/playwright-test/<date_time>.html` |
+
+A `:headed` script uses the same folder as its base script (`test:exprt:admin:headed` goes to `test-exprt-admin`). The report heading shows the exact command that was run.
+
+- Tests are grouped by feature (the cyan rows), in business order: AL application, officer approval and payment, eVDR.
+- If an earlier test fails, the later ones are listed as **NOT RUN** in the same report.
+- While the run goes on, each test file's results are printed in the terminal as soon as that file finishes. The terminal ends with the totals for the whole run and the path to the report.
+- The report is written and opened at the end of the run. It doesn't open in CI (when `CI=true`), and you can turn it off locally with `OPEN_REPORT=false` in `.env`.
+
+Each report is a single HTML file with the screenshots built in. You can open it in any browser, attach it to a ticket, or archive it as test documentation. Reports from earlier runs are kept, so you have a history. The folder is not committed to git.
+
+**Old reports are cleaned up automatically.** At the end of every run, `reporters/report-cleanup.js` keeps the **newest 10 reports per command** and deletes any report **older than 30 days**. The report the run has just written is never deleted. Change the limits in `.env`:
+
+| Setting | Default | Meaning |
 |---|---|---|
-| Terminal | — | `list` progress while the tests run |
-| Interactive report | `playwright-report/` | Playwright's HTML report. Opens by itself only when a test fails; open it any time with `npm run report:exprt`. |
-| JSON results | `test-results/results.json` | Machine-readable results |
-| QA summary | `test-results/qa-report.html` and `test-results/QA-Report.pdf` | Written by `reporters/pdf-summary-reporter.js`: pass or fail, the `.env` settings used, and a step-by-step breakdown. Only the autofill test sends the data for the breakdown, so the admin and eVDR tests show "No phase data captured". |
+| `REPORT_KEEP` | `10` | Reports kept per command folder. `0` = no limit. |
+| `REPORT_MAX_AGE_DAYS` | `30` | Reports older than this many days are deleted. `0` = no limit. |
 
-Things to know:
-- `test-results/` is emptied at the start of every run, so the QA summary and the screenshots only show the **last** run. Copy them somewhere else to keep them.
-- `npm run test:exprt` is three runs in a row, so after it finishes only the eVDR run's reports are left.
-- The tests save their screenshots as files in `test-results/` (for example `test-results/application-submitted.png`). They are not attached to the reports.
-- Traces and videos are kept for failed tests only.
+Each report contains:
+- The overall result, run date and time, and environment
+- A **UAT summary** table in the UAT sheet format: **Test Case ID | Test Case | Test Data | User Actions | Expected Results | Status**. Click **Copy UAT table** and paste into Excel: each test is one row, with the numbered User Actions and the Test Data lines inside their cells.
+- For each test: Test Data, User Actions, Expected Results, Details, the outcome notes the test recorded (for example each phase of the application, each officer stage, Promote Proforma), each step with ✓/✗ and its timing, the error if it failed, and screenshots (every page the test captured, plus one at the end)
 
-The plan is to move EXPRT to the HAVEN report: one dark-mode HTML report per run in `reports/<command>/`, with a UAT table (Test Case ID, Test Case, Test Data, User Actions, Expected Results), embedded screenshots and history.
+Where the UAT columns come from:
+
+| Column | Source |
+|---|---|
+| Test Case ID, Test Case | The test title, `TC-<AREA>-NNN: Verify able/unable to …` |
+| Test Data | `testCase({ data })`, then the values actually used in the run through `recordTestData(label, value)`: the application reference and ID, the `.env` settings, each generated worker, each stage's officer, the eVDR worker, record id and officer |
+| User Actions | `testCase({ actions: [...] })`, numbered |
+| Expected Results | `testCase({ expected })` |
+
+`testCase()`, `recordTestData()` and `attachScreenshot()` are in `helpers/test-case.js`.
+
+### Full interactive report
+
+Every run also writes Playwright's interactive report to `playwright-report/`. Open the last one with:
+
+```
+npm run report:exprt
+```
+
+It has the same tests and steps, plus a trace (step-by-step replay) and video for a failed autofill test. The admin and eVDR tests open a browser per officer, so they keep screenshots only (no trace or video), as in HAVEN. The autofill test also attaches `qa-summary.json`, and the admin test `approval-chain.json`, with the full run data. The report is replaced on every run and is not committed to git.
 
 ---
 

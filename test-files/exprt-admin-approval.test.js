@@ -19,6 +19,7 @@ const fs = require('fs');
 const path = require('path');
 const { adminLoginFlow, fullLoginFlow, getLatestOpenPage, waitForUrlOrRefresh } = require('../helpers/login-helpers');
 const { getApprovingOfficer, promoteProforma } = require('../helpers/qa-api-helpers');
+const { testCase, recordTestData, attachScreenshot } = require('../helpers/test-case');
 
 const LAST_ID_PATH = path.resolve(__dirname, '..', '.test-state', 'last-application-id.json');
 
@@ -184,7 +185,7 @@ async function loginAndOpenApplication(page, officerEmail, referenceNo) {
     });
   }
 
-  await adminPage.screenshot({ path: 'test-results/admin-sansols-landing.png', fullPage: true }).catch(() => { });
+  await attachScreenshot(adminPage, 'admin-sansols-landing');
   expect(adminPage.url()).toContain('/sansols/admin/applications/');
   console.log('✅ Confirmed on SANSOLS admin applications page.');
 
@@ -497,7 +498,7 @@ async function reviewAllEmployees(adminPage, { skipRecommendation, isJkle, isIlm
         dssReview: dssReviewChoice,
       });
 
-      await adminPage.screenshot({ path: `test-results/admin-${stageLabel}-employee-${i + 1}-before-save.png`, fullPage: true }).catch(() => { });
+      await attachScreenshot(adminPage, `admin-${stageLabel}-employee-${i + 1}-before-save`);
 
       // SAVE and ACCEPT clicked back-to-back (SAVE persists this employee's
       // review, ACCEPT immediately re-submits the whole form) causes the UI
@@ -521,7 +522,7 @@ async function reviewAllEmployees(adminPage, { skipRecommendation, isJkle, isIlm
         }
       }
 
-      await adminPage.screenshot({ path: `test-results/admin-${stageLabel}-employee-${i + 1}-after-save.png`, fullPage: true }).catch(() => { });
+      await attachScreenshot(adminPage, `admin-${stageLabel}-employee-${i + 1}-after-save`);
 
       if (i < totalEmployees - 1) {
         const nextBtn = adminPage.getByRole('button', { name: /^Next$/i }).first();
@@ -585,7 +586,7 @@ async function clickFinalAction(adminPage, { buttonLabel, stageLabel, isJkle }) 
 
         if (jkleAgencyPopupVisible) {
           console.log('📋 "No Mandatory JKLE Agency Selected" popup detected.');
-          await adminPage.screenshot({ path: `test-results/admin-${stageLabel}-jkle-agency-popup.png`, fullPage: true }).catch(() => { });
+          await attachScreenshot(adminPage, `admin-${stageLabel}-jkle-agency-popup`);
 
           const decision = (process.env.JKLE_AGENCY_CONFIRM || 'confirm').trim().toLowerCase() === 'cancel' ? 'Cancel' : 'Confirm';
           console.log(`🎯 Decision (JKLE_AGENCY_CONFIRM="${process.env.JKLE_AGENCY_CONFIRM || 'confirm'}"): ${decision}`);
@@ -606,7 +607,7 @@ async function clickFinalAction(adminPage, { buttonLabel, stageLabel, isJkle }) 
       }
 
       await adminPage.waitForTimeout(500);
-      await adminPage.screenshot({ path: `test-results/admin-${stageLabel}-accepted.png`, fullPage: true }).catch(() => { });
+      await attachScreenshot(adminPage, `admin-${stageLabel}-accepted`);
       return true;
     } catch (e) {
       console.log(`⚠️ Could not click "${label}" for ${stageLabel}: ${e.message}`);
@@ -617,10 +618,30 @@ async function clickFinalAction(adminPage, { buttonLabel, stageLabel, isJkle }) 
   return false;
 }
 
-test.describe('EXPRT - Admin Approval Flow', () => {
+test.describe('Officer approval and payment', () => {
 
-  test('Walk the application through the full officer approval chain', async ({ browser, request }) => {
+  test(
+    'TC-ADMIN-001: Verify able to approve an AL application through every officer stage and pay',
+    testCase({
+      tag: '@admin',
+      data: 'Last submitted application (.test-state) or APPLICATION_ID / APPLICATION_REF_NO; REQUIRED officer per stage from the QA Tools API',
+      actions: [
+        'Ask the QA Tools API which officer is REQUIRED for the application.',
+        'Log in as that officer, open Genesis > applications and open the application.',
+        'Review every worker (Recommend / Remarks) and click ACCEPT, SUBMIT or REVIEW.',
+        'Repeat for each stage up to the State Secretary (Approve).',
+        'Run Promote Proforma through the QA Tools API.',
+        'Employer searches for the application and clicks Pay.',
+        'Pay with Personal, Full Payment and FPX Simulator until Payment Successful.',
+      ],
+      expected: 'Each stage hands the application to the next officer; after the State Secretary it is approved and the payment succeeds',
+      scenario:
+        'Stages: JIMS, JIMS HQ, ILMU Expat, JKLE, ILMU Director, DSS (only with DSS_REVIEW=mandatory), State Secretary. ' +
+        'With ADMIN_ACCEPT_REVIEW=false each stage only saves and the run stops after the first stage.',
+    }),
+    async ({ browser, request }) => {
     const { applicationId, referenceNo } = resolveApplicationIdentifiers();
+    recordTestData('Application', `${referenceNo || '(no reference)'} (${applicationId})`);
     if (referenceNo) {
       console.log(`🔖 Application Reference No. (used on the govt admin side to locate this application): ${referenceNo}`);
     }
@@ -648,6 +669,7 @@ test.describe('EXPRT - Admin Approval Flow', () => {
       console.log(`   Office: ${currentOfficer.office}`);
       console.log(`   Status: ${currentOfficer.statusCode} ${currentOfficer.statusLabel}`);
       expect(currentOfficer.email).toContain('@');
+      recordTestData(`Stage ${stage} officer`, `${currentOfficer.email} (${currentOfficer.role})`);
 
       // After ACCEPT, the application should be handed off to the NEXT
       // officer in the hierarchy. If the QA API reports the exact same
@@ -708,7 +730,7 @@ test.describe('EXPRT - Admin Approval Flow', () => {
       try {
         await test.step(`Stage ${stage}: ${currentOfficer.role} (${currentOfficer.email})`, async () => {
           const adminPage = await loginAndOpenApplication(stagePage, currentOfficer.email, referenceNo);
-          await adminPage.screenshot({ path: `test-results/admin-${stageLabel}-application-detail.png`, fullPage: true }).catch(() => { });
+          await attachScreenshot(adminPage, `admin-${stageLabel}-application-detail`);
 
           const reviewResult = await reviewAllEmployees(adminPage, {
             // ilmu_officer_expat has no Recommend/Not Recommend control at
@@ -767,6 +789,7 @@ test.describe('EXPRT - Admin Approval Flow', () => {
           console.log(`\n⏩ Bypassing proforma waiting period for application ${applicationId}...`);
           const promoteResult = await promoteProforma(request, applicationId);
           console.log(`✅ Proforma bypassed (HTTP ${promoteResult.status}).`);
+          test.info().annotations.push({ type: 'Promote Proforma', description: `HTTP ${promoteResult.status}` });
         } catch (e) {
           console.log(`⚠️ Could not bypass proforma waiting period: ${e.message}`);
         }
@@ -792,7 +815,7 @@ test.describe('EXPRT - Admin Approval Flow', () => {
 
               await exprtPage.waitForLoadState('networkidle').catch(() => { });
               await exprtPage.waitForTimeout(1500);
-              await exprtPage.screenshot({ path: 'test-results/admin-employer-search-result.png', fullPage: true }).catch(() => { });
+              await attachScreenshot(exprtPage, 'admin-employer-search-result');
 
               // ── Click "PAY" on the approved application's card ──────────
               const payBtn = exprtPage.getByRole('button', { name: /^Pay$/i }).first();
@@ -808,7 +831,7 @@ test.describe('EXPRT - Admin Approval Flow', () => {
               console.log('✅ Clicked "Pay" button.');
               await exprtPage.waitForLoadState('networkidle').catch(() => { });
               await exprtPage.waitForTimeout(1500);
-              await exprtPage.screenshot({ path: 'test-results/employer-payment-process.png', fullPage: true }).catch(() => { });
+              await attachScreenshot(exprtPage, 'employer-payment-process');
 
               // ── Check Credit Balance to decide which payment path applies ──
               // With a balance > 0: the page offers an "Apply eWallet
@@ -869,7 +892,7 @@ test.describe('EXPRT - Admin Approval Flow', () => {
               await paymentPage.waitForLoadState('networkidle').catch(() => { });
               await paymentPage.waitForTimeout(1500);
               console.log(`📍 Payment portal page: ${paymentPage.url()}`);
-              await paymentPage.screenshot({ path: 'test-results/employer-fwta-payment-portal.png', fullPage: true }).catch(() => { });
+              await attachScreenshot(paymentPage, 'employer-fwta-payment-portal');
 
               // ── Step 1: Switch transaction type from Business to Personal ──
               const personalTab = paymentPage.locator('button, [role="tab"], a, div')
@@ -919,7 +942,7 @@ test.describe('EXPRT - Admin Approval Flow', () => {
                 console.log('⚠️ Bank <select id="bank"> not found/visible — skipping.');
               }
 
-              await paymentPage.screenshot({ path: 'test-results/employer-fwta-payment-form-filled.png', fullPage: true }).catch(() => { });
+              await attachScreenshot(paymentPage, 'employer-fwta-payment-form-filled');
 
               // ── Step 4: Click "Pay Now" ──────────────────────────────────────
               const payNowBtn = paymentPage.getByRole('button', { name: /^Pay Now$/i }).first();
@@ -937,7 +960,7 @@ test.describe('EXPRT - Admin Approval Flow', () => {
               const confirmPopupVisible = await confirmPopup.isVisible({ timeout: 8000 }).catch(() => false);
               if (confirmPopupVisible) {
                 console.log('📋 "Confirm Payment Details" popup detected.');
-                await paymentPage.screenshot({ path: 'test-results/employer-confirm-payment-popup.png', fullPage: true }).catch(() => { });
+                await attachScreenshot(paymentPage, 'employer-confirm-payment-popup');
 
                 const proceedPopupBtn = paymentPage.getByRole('button', { name: /^PROCEED$/i }).first();
                 await proceedPopupBtn.waitFor({ state: 'visible', timeout: 5000 });
@@ -949,7 +972,7 @@ test.describe('EXPRT - Admin Approval Flow', () => {
 
               await paymentPage.waitForLoadState('networkidle').catch(() => { });
               await paymentPage.waitForTimeout(2000);
-              await paymentPage.screenshot({ path: 'test-results/employer-fpx-simulator.png', fullPage: true }).catch(() => { });
+              await attachScreenshot(paymentPage, 'employer-fpx-simulator');
 
               // ── Step 5: Click "Payment Successful" (FPX simulator page) ────
               // This is an <a href="/simulator/.../success"> link, not a
@@ -962,7 +985,7 @@ test.describe('EXPRT - Admin Approval Flow', () => {
                 console.log('✅ Clicked "Payment Successful".');
                 await paymentPage.waitForLoadState('networkidle').catch(() => { });
                 await paymentPage.waitForTimeout(2000);
-                await paymentPage.screenshot({ path: 'test-results/employer-payment-successful.png', fullPage: true }).catch(() => { });
+                await attachScreenshot(paymentPage, 'employer-payment-successful');
               } else {
                 console.log('⚠️ "Payment Successful" link not found/visible — could not confirm payment.');
                 return;
@@ -985,7 +1008,7 @@ test.describe('EXPRT - Admin Approval Flow', () => {
 
               // ── Step 7: Confirm redirect back to the EXPRT page ──────────────
               const finalPage = await getLatestOpenPage(paymentPage, 'EMPLOYER-FINAL');
-              await finalPage.screenshot({ path: 'test-results/employer-final-exprt-page.png', fullPage: true }).catch(() => { });
+              await attachScreenshot(finalPage, 'employer-final-exprt-page');
               console.log(`🏁 Final page after payment flow: ${finalPage.url()}`);
 
               if (finalPage.url().toLowerCase().includes('expat')) {
@@ -1010,6 +1033,14 @@ test.describe('EXPRT - Admin Approval Flow', () => {
       body: JSON.stringify({ applicationId, referenceNo, stages: stageResults }, null, 2),
       contentType: 'application/json',
     });
+
+    // The outcome of each stage as a note in the report.
+    for (const s of stageResults) {
+      test.info().annotations.push({
+        type: `Stage ${s.stage} result`,
+        description: `${s.role}: ${s.advanced ? `${Array.isArray(s.finalButtonLabel) ? s.finalButtonLabel.join('/') : s.finalButtonLabel} accepted` : 'not advanced'}`,
+      });
+    }
 
     console.log('\n📊 Approval Chain Summary:');
     console.log(JSON.stringify(stageResults.map(s => ({

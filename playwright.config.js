@@ -1,59 +1,66 @@
 // playwright.config.js
-// Central Playwright configuration. Adds a QA-friendly reporting setup:
-// - "list": readable progress in the terminal while the test runs
-// - "html": a browsable report (screenshots, steps, traces) generated after
-//   every run, whether it passes or fails
-// - "json": machine-readable results, useful for CI dashboards or scripts
-const { defineConfig } = require('@playwright/test');
+const { defineConfig, devices } = require('@playwright/test');
 
 module.exports = defineConfig({
   testDir: './test-files',
-  // Base timeout for a single-worker run. exprt-al-autofill.test.js
-  // overrides this with test.setTimeout() scaled to EXPAT_COUNT, since each
-  // additional expatriate worker adds a full 5-page modal fill to the flow.
+
+  // The tests share one SSO account (a second login ends the first session) and each one hands its
+  // application to the next, so run one test at a time.
+  workers: 1,
+  fullyParallel: false,
+
+  // Base time limit per test. exprt-al-autofill.test.js sets its own with test.setTimeout(), scaled to
+  // EXPAT_COUNT (each extra worker adds a full 5-page worker form) and SLOW_NETWORK.
   timeout: 600000,
-  // Named projects let package.json target each test file individually via
-  // --project=<name> (e.g. "npm run test:exprt:autofill" / "test:exprt:admin"
-  // run in total isolation — no other project's tests execute alongside).
-  //
-  // NOTE: deliberately NOT using Playwright's `dependencies` here. A
-  // dependency project always runs automatically whenever the dependent
-  // project runs (even if you target it directly with --project), which is
-  // exactly the "admin-approve runs autofill too" behavior we don't want.
-  // Sequencing "run autofill THEN admin" for the combined "npm run test:exprt" case is
-  // instead handled in package.json by chaining two separate
-  // `playwright test --project=...` commands with `&&`.
-  projects: [
-    {
-      name: 'autofill',
-      testMatch: 'exprt-al-autofill.test.js',
-    },
-    {
-      name: 'admin',
-      testMatch: 'exprt-admin-approval.test.js',
-    },
-    {
-      name: 'evdr',
-      testMatch: 'exprt-evdr-submission.test.js',
-    },
-  ],
+
   reporter: [
     ['list'],
-    // Opens the HTML report automatically only when a test fails, so a
-    // clean run doesn't block the terminal with a local report server.
-    // Run "npm run report:exprt" any time to open it manually.
-    ['html', { outputFolder: 'playwright-report', open: 'on-failure' }],
-    ['json', { outputFile: 'test-results/results.json' }],
-    // Custom reporter that turns the qa-summary.json attachment into a
-    // plain-language PDF report for non-technical stakeholders.
-    // Output: test-results/QA-Report.pdf
-    ['./reporters/pdf-summary-reporter.js'],
+    // One report per run, covering every test the command ran: reports/<npm-script>/<date_time>.html
+    [
+      './reporters/file-report.js',
+      {
+        outputDir: 'reports',
+        module: 'exprt',
+        // Notes the tests record that are the actual test data: shown in the Test Data column as "Type: value".
+        // (The EXPRT tests use recordTestData(), which needs no entry here.)
+        dataNoteTypes: [],
+      },
+    ],
+    // Interactive report for the whole run, with traces and videos for failures. `npm run report:exprt` opens it.
+    ['html', { outputFolder: 'playwright-report', open: 'never' }],
   ],
+
   use: {
-    // Keep a trace + screenshot for every test so failures (and the happy
-    // path) can be inspected step-by-step in the HTML report.
-    trace: 'retain-on-failure',
-    screenshot: 'only-on-failure',
+    ...devices['Desktop Chrome'],
+    screenshot: 'on', // screenshot at the end of every test, as evidence
+    trace: 'retain-on-failure', // step-by-step replay for failed tests
     video: 'retain-on-failure',
   },
+
+  // Business order for the full run (`npm run test:exprt`): autofill -> admin -> evdr.
+  // Each project depends on the one before, so a failure stops the rest, and all three end up in ONE report.
+  // The single-feature scripts (`test:exprt:admin` and so on) use --no-deps, so they run only that file.
+  projects: [
+    {
+      // Employer: fills in (and with SUBMIT_APPLICATION=true submits) an AL application.
+      name: 'autofill',
+      testMatch: /exprt-al-autofill\.test\.js$/,
+    },
+    {
+      // Officers approve the application stage by stage, then the employer pays.
+      name: 'admin',
+      testMatch: /exprt-admin-approval\.test\.js$/,
+      dependencies: ['autofill'],
+      // Each stage opens a browser session per officer. Stitching their traces together breaks and makes very
+      // large files (same as HAVEN), so this test keeps only the screenshots it attaches at every stage.
+      use: { trace: 'off', video: 'off' },
+    },
+    {
+      // eVDR: the employer submits the worker, then the JIMS HQ officer submits it.
+      name: 'evdr',
+      testMatch: /exprt-evdr-submission\.test\.js$/,
+      dependencies: ['admin'],
+      use: { trace: 'off', video: 'off' },
+    },
+  ],
 });

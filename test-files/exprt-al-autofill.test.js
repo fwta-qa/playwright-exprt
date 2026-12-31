@@ -1,6 +1,7 @@
 const { test, expect } = require('@playwright/test');
 const path = require('path');
 import { CONFIG, fullLoginFlow, waitForUrlOrRefresh, scaledTimeout } from '../helpers/login-helpers';
+const { testCase, recordTestData, attachScreenshot } = require('../helpers/test-case');
 
 // ─── HELPERS ──────────────────────────────────────────────────────────────────
 
@@ -129,6 +130,7 @@ async function captureApplicationIdentifiers(page) {
 
     console.log(`🆔 Captured Application Reference No.: ${referenceNo || '(not found)'}`);
     console.log(`🆔 Captured Application ID: ${applicationId || '(not found)'}`);
+    recordTestData('Application', `${referenceNo || '(no reference)'} (${applicationId || 'no id'})`);
 
     const fs = require('fs');
     const path = require('path');
@@ -2415,16 +2417,16 @@ async function fillAndNavigateEXPRTForm(targetPage) {
         console.log('✅ Clicked "Confirm" on E-Signature modal.');
         await targetPage.waitForTimeout(1500);
 
-        await targetPage.screenshot({ path: 'test-results/e-signature-confirmed.png', fullPage: true }).catch(() => { });
+        await attachScreenshot(targetPage, 'e-signature-confirmed');
         reportData.employerDeclaration.signed = true;
         reportData.employerDeclaration.status = 'signed';
       } catch (sigErr) {
         console.log(`⚠️ Could not complete E-Signature modal: ${sigErr.message}`);
-        await targetPage.screenshot({ path: 'test-results/e-signature-error.png', fullPage: true }).catch(() => { });
+        await attachScreenshot(targetPage, 'e-signature-error');
         reportData.employerDeclaration.status = `sign failed: ${sigErr.message}`;
       }
 
-      await targetPage.screenshot({ path: 'test-results/employer-declaration-page.png', fullPage: true }).catch(() => { });
+      await attachScreenshot(targetPage, 'employer-declaration-page');
 
       // ── Final Submit ──────────────────────────────────────────────────────
       // The declaration text explicitly states submission is legally binding
@@ -2449,7 +2451,7 @@ async function fillAndNavigateEXPRTForm(targetPage) {
           console.log('✅ Clicked "Submit" button.');
 
           await targetPage.waitForTimeout(2000);
-          await targetPage.screenshot({ path: 'test-results/application-submitted.png', fullPage: true }).catch(() => { });
+          await attachScreenshot(targetPage, 'application-submitted');
           console.log('🎉 Application submission flow complete!');
           reportData.finalSubmit.status = 'submitted';
 
@@ -2479,7 +2481,7 @@ async function fillAndNavigateEXPRTForm(targetPage) {
           }
         } catch (submitErr) {
           console.log(`⚠️ Could not click final Submit button: ${submitErr.message}`);
-          await targetPage.screenshot({ path: 'test-results/submit-error.png', fullPage: true }).catch(() => { });
+          await attachScreenshot(targetPage, 'submit-error');
           reportData.finalSubmit.status = `failed: ${submitErr.message}`;
         }
       }
@@ -2498,9 +2500,29 @@ async function fillAndNavigateEXPRTForm(targetPage) {
     throw Object.assign(err, { reportData });
   }
 }
-test.describe('EXPRT - Create AL Flow', () => {
+test.describe('AL application (employer)', () => {
 
-  test('Login, click module to open new tab, and start AL creation', async ({ page }, testInfo) => {
+  test(
+    'TC-AL-001: Verify able to fill in and submit an AL application',
+    testCase({
+      tag: '@autofill',
+      data: 'Registered employer account; random expatriate workers (EXPAT_COUNT); upload files from the PDF_UPLOAD_PATH folder',
+      actions: [
+        'Log in to SSO, choose the company and open EXPRT.',
+        'Click "+" and choose New Application (or Renew Application).',
+        'Fill in Corporate Details (pages 1 and 2) and upload its documents.',
+        'Add each expatriate worker and fill in the worker form.',
+        'Add Local Understudy Candidates (if ADD_LOCAL_CANDIDATES=true).',
+        'Upload the Additional Attachments.',
+        "Sign the Employer's Declaration and click Submit (if SUBMIT_APPLICATION=true).",
+      ],
+      expected: 'Every step saves and moves on; the application is created and, with SUBMIT_APPLICATION=true, submitted',
+      scenario:
+        'Worker 1 uses AL_EXPAT_TYPE and later workers AL_EXPAT_TYPE_ADDITIONAL. The Application No. and ID are saved to ' +
+        '.test-state/last-application-id.json as soon as the application is created, for the admin and eVDR tests. ' +
+        'With SUBMIT_APPLICATION=false the run stops before the final Submit.',
+    }),
+    async ({ page }, testInfo) => {
     // This flow spans login/OTP + N expatriate workers (each a 5-page modal
     // fill with uploads) + candidates + attachments + declaration/signature.
     // A fixed timeout doesn't scale with EXPAT_COUNT, so give a generous
@@ -2549,7 +2571,7 @@ test.describe('EXPRT - Create AL Flow', () => {
       console.log('✅ Form automated completely up to the submission phase!');
 
       // Take screenshot of the form page on Tab 2
-      await exprtPage.screenshot({ path: 'test-results/job-form-page.png' }).catch(() => { });
+      await attachScreenshot(exprtPage, 'job-form-page', { fullPage: false });
 
     } catch (error) {
       // Recover any partial report data attached by fillAndNavigateEXPRTForm
@@ -2576,6 +2598,21 @@ test.describe('EXPRT - Create AL Flow', () => {
         body: JSON.stringify(summary, null, 2),
         contentType: 'application/json',
       });
+
+      // The same data in the report: settings and generated workers in Test Data, each phase's outcome as a note.
+      recordTestData('Settings', Object.entries(envSnapshot).map(([key, value]) => `${key}=${value}`).join(', '));
+      const phases = reportData || {};
+      for (const w of phases.expatriateWorkers || []) {
+        recordTestData(`Worker ${w.index}`, `${w.name || '?'}, ${w.nationality || '?'}, ${w.type || '?'}`);
+      }
+      const outcome = (label, value) => value && testInfo.annotations.push({ type: label, description: String(value) });
+      outcome('Corporate Details', phases.corporateDetails);
+      for (const w of phases.expatriateWorkers || []) outcome(`Expatriate Worker ${w.index}`, w.status);
+      if (phases.localUnderstudyCandidates) outcome('Local Understudy Candidates', phases.localUnderstudyCandidates.status);
+      if (phases.additionalAttachment) outcome('Additional Attachment', phases.additionalAttachment.status);
+      if (phases.employerDeclaration) outcome("Employer's Declaration", phases.employerDeclaration.status);
+      if (phases.finalSubmit) outcome('Final Submit', phases.finalSubmit.status);
+      outcome('Hard failure', phases.hardFailure);
 
       console.log('\n📊 QA Summary:\n' + JSON.stringify(summary, null, 2));
     }

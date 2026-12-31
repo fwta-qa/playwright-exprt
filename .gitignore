@@ -43,3 +43,5 @@ token.json
 # Local test outputs
 test-results/
 .test-state/
+reports/
+playwright-report/
