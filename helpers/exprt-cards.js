@@ -33,4 +33,56 @@ function referenceForId(listJson, id) {
   return found ? found.application_no : null;
 }
 
-module.exports = { referenceFromCard, statusFromCard, referenceFromForm, applicationIdFromUrl, referenceForId };
+// "DRAFT RENEW Application No. ..." -> "RENEW"; "APPROVED NEW PAID ..." -> "NEW"
+function typeFromCard(text) {
+  const match = String(text || '').match(/\b(NEW|RENEW)\b/i);
+  return match ? match[1].toUpperCase() : null;
+}
+
+// "Date Saved 21/09/2026" or "Date Applied 21/09/2026" -> { kind: 'Applied', iso: '2026-09-21' }
+function dateFromCard(text) {
+  const match = String(text || '').match(/Date (Saved|Applied)\s*(\d{2})\/(\d{2})\/(\d{4})/);
+  return match ? { kind: match[1], iso: `${match[4]}-${match[3]}-${match[2]}` } : null;
+}
+
+// "... MSIC Code 96099 - OTHER SERVICE ACTIVITIES N.E.C Place of Employment ..." -> "96099 - OTHER SERVICE ACTIVITIES N.E.C"
+function msicFromCard(text) {
+  const match = String(text || '').match(/MSIC Code\s*(.*?)\s*Place of Employment/);
+  return match && match[1] !== '-' ? match[1] : null;
+}
+
+// "... Place of Employment BLOCK B, KUCHING BUSINESS PARK ... 1 Expatriates ..." -> "BLOCK B, KUCHING BUSINESS PARK ..."
+function placeFromCard(text) {
+  const match = String(text || '').match(/Place of Employment\s*(.*?)\s*\d+\s*Expatriates?/);
+  return match && match[1] !== '-' ? match[1] : null;
+}
+
+// True when the ISO dates are in the given order (equal dates may be in any order).
+function isSorted(isoDates, direction) {
+  return isoDates.every((d, i) => i === 0 || (direction === 'Descending' ? isoDates[i - 1] >= d : isoDates[i - 1] <= d));
+}
+
+// From the list API: the applications (by number) whose expatriates match a name, passport or NRIC filter,
+// matched the way the list does it (part of the value, any case).
+function referencesForApplicant(listJson, field, value) {
+  const wanted = String(value || '').toLowerCase();
+  return ((listJson && listJson.expat_applications) || [])
+    .filter(x => (x.applicants || []).some(a => String(a[field] || '').toLowerCase().includes(wanted)))
+    .map(x => (x.expat_application || x).application_no);
+}
+
+// From the list API: the applications whose MSIC code starts with the code.
+function referencesForMsic(listJson, code) {
+  return ((listJson && listJson.expat_applications) || [])
+    .filter(x => {
+      const a = x.expat_application || x;
+      const data = x.expat_application_data || {};
+      return [a.company_msic, data.msic_activity, data.msic].some(m => String(m || '').startsWith(code));
+    })
+    .map(x => (x.expat_application || x).application_no);
+}
+
+module.exports = {
+  referenceFromCard, statusFromCard, referenceFromForm, applicationIdFromUrl, referenceForId,
+  typeFromCard, dateFromCard, msicFromCard, placeFromCard, isSorted, referencesForApplicant, referencesForMsic,
+};

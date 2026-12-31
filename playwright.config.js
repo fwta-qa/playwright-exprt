@@ -50,6 +50,13 @@ module.exports = defineConfig({
       timeout: 120000,
     },
     {
+      // Read-only: status filters, Filter, Sort by Date, pages and search on both lists. Runs with `npm run test:exprt`
+      // too. Nothing depends on it, so a list problem doesn't stop the other projects.
+      name: 'listing',
+      testMatch: /exprt-listing\.test\.js$/,
+      timeout: 180000,
+    },
+    {
       // SSO login, company choice and EXPRT access. Read-only.
       name: 'login',
       testMatch: /exprt-login-and-access\.test\.js$/,

@@ -16,17 +16,18 @@ Every script, the test files it runs, whether it is safe on the live site, and a
 
 | Script | Test files it runs | Safe on live? | Time |
 |--------|--------------------|---------------|------|
-| `npm run test:exprt` | `exprt-health-check` (8 tests) | **Yes** | about 1.5 min |
-| `npm run test:exprt:headed` | Same as `test:exprt` | **Yes** | about 1.5 min |
-| `npm run test:exprt:end2end` | `exprt-health-check`, then `exprt-login-and-access`, `exprt-al-autofill`, `exprt-admin-approval` and `exprt-evdr-submission` (12 tests, one report). If a health check fails, nothing else runs. | **No**: creates 1 application (submits it if `SUBMIT_APPLICATION=true`), approves and pays for it, submits its worker through eVDR; demo only | not measured |
+| `npm run test:exprt` | `exprt-health-check`, `exprt-listing` (20 tests) | **Yes** | about 3.5 min |
+| `npm run test:exprt:headed` | Same as `test:exprt` | **Yes** | about 3.5 min |
+| `npm run test:exprt:end2end` | `exprt-health-check`, `exprt-listing`, then `exprt-login-and-access`, `exprt-al-autofill`, `exprt-admin-approval` and `exprt-evdr-submission` (24 tests, one report). If a health check fails, the login, application, approval and eVDR tests don't run. | **No**: creates 1 application (submits it if `SUBMIT_APPLICATION=true`), approves and pays for it, submits its worker through eVDR; demo only | not measured |
 | `npm run test:exprt:end2end:headed` | Same as `test:exprt:end2end` | **No** | not measured |
 
 ### One feature at a time
 
-The scripts below run one test file only (`--no-deps`), without the tests before it.
+The scripts below run one test file only (`--no-deps`), without the tests before it. `listing` never needed the health check.
 
 | Script | Test files it runs | Safe on live? | Time |
 |--------|--------------------|---------------|------|
+| `npm run test:exprt:listing` (`:headed`) | `exprt-listing` (12 tests: status filters, every Filter item, combined filters, sort, pages, search, Licences) | **Yes** | about 2 min |
 | `npm run test:exprt:login` (`:headed`) | `exprt-login-and-access` (1 test: login, company, open EXPRT) | **Yes** | about 45 s |
 | `npm run test:exprt:login:smoke` | `exprt-login-and-access`, `@smoke` test (1 test) | **Yes** | about 45 s |
 | `npm run test:exprt:autofill` (`:headed`) | `exprt-al-autofill` (1 test: the employer AL application) | **No**: creates 1 application; submits it only if `SUBMIT_APPLICATION=true` | not measured |
@@ -161,7 +162,10 @@ The autofill test uploads these files. It takes them from the folder that `PDF_U
 ```
 playwright-exprt/
 ├── test-files/
+│   ├── data/
+│   │   └── exprt-listing.js             ← fixed values for the list tests (division, MSIC code, no-match values)
 │   ├── exprt-health-check.test.js       ← read-only health check, what `npm run test:exprt` runs (TC-CHECK-001 to 008)
+│   ├── exprt-listing.test.js            ← read-only: filters, sort, pages and search on both lists (TC-LIST-001 to 012)
 │   ├── exprt-login-and-access.test.js   ← read-only: SSO login, choose the company, open EXPRT (TC-EXPRT-001)
 │   ├── exprt-al-autofill.test.js        ← employer: fills in (and optionally submits) an AL application
 │   ├── exprt-admin-approval.test.js     ← officers: every approval stage, Promote Proforma, then the employer pays
@@ -172,6 +176,7 @@ playwright-exprt/
 │   ├── exprt-auth.js                    ← the employer's way into EXPRT as report steps: login, company, open EXPRT
 │   ├── exprt-cards.js                   ← reads application cards and numbers (pure; exprt-cards.unit.test.js)
 │   ├── exprt-cleanup.js                 ← finds an application card and deletes a draft the test created
+│   ├── exprt-lists.js                   ← list controls: Filter items, chips, Sort by Date, statuses, rows per page, search
 │   └── test-case.js                     ← testCase(), recordTestData() and attachScreenshot() for the report
 ├── reporters/                           ← the same files as HAVEN's reporters/
 │   ├── file-report.js                   ← writes one report per run (all the tests the command ran)
@@ -188,13 +193,13 @@ playwright-exprt/
 └── .env                                 ← your settings (not in git)
 ```
 
-The tests run as five Playwright projects in business order: `check` (health check) first, then `login` (depends on `check`), `autofill` (depends on `login`), `admin` (depends on `autofill`) and `evdr` (depends on `admin`). `npm run test:exprt` runs only `check`. `npm run test:exprt:end2end` runs all five in one Playwright run, so they end up in one report; if one fails, the next is not run and shows as **NOT RUN**. The single-feature scripts use `--no-deps`, so `npm run test:exprt:admin` runs only the admin test.
+The tests run as six Playwright projects in business order: `check` (health check) first, `listing` (lists, read-only; nothing waits for it, so a list problem doesn't stop the rest), then `login` (depends on `check`), `autofill` (depends on `login`), `admin` (depends on `autofill`) and `evdr` (depends on `admin`). `npm run test:exprt` runs `check` and `listing`. `npm run test:exprt:end2end` runs all six in one Playwright run, so they end up in one report; if one fails, the next is not run and shows as **NOT RUN**. The single-feature scripts use `--no-deps`, so `npm run test:exprt:admin` runs only the admin test.
 
 ---
 
 ## Running in GitHub Actions
 
-Use `npm run test:exprt` in CI. It is read-only, so it is safe against any environment, including live. It creates one New and one Renew draft and deletes them again (see TC-CHECK-007 and 008). No workflow is in the repository yet; the HAVEN README has an example to copy, with `exprt` in place of `haven`.
+Use `npm run test:exprt` in CI (the health check and the list tests). It is read-only, so it is safe against any environment, including live. It creates one New and one Renew draft and deletes them again (see TC-CHECK-007 and 008). No workflow is in the repository yet; the HAVEN README has an example to copy, with `exprt` in place of `haven`.
 
 The pipeline needs:
 
@@ -227,6 +232,25 @@ A read-only check of every EXPRT page. It logs in once (choosing the company) an
 | TC-CHECK-008 | Verify able to open a Renew Application draft and delete it | `@check` | The same with Renew Application: the draft opens on "Add Renewal Application" and is deleted afterwards. |
 
 EXPRT creates the draft as soon as Proceed is clicked. TC-CHECK-007 and 008 delete exactly the draft they created, found by the number on the form, even when a check fails. If the form never opened, the draft is the one application that was not in the list before the test. If the test cannot tell which draft it created, it deletes nothing and adds a "Finding" note to the report.
+
+### `exprt-listing.test.js` (`npm run test:exprt`, `npm run test:exprt:listing`)
+
+Read-only checks of every list control. Filtering, sorting, search and pages happen in the browser (no request is sent), and an applied filter shows as a chip with an X above the list. The expected results are worked out from the list itself, or from the list data the page loads, so the tests work with whatever applications the account has. Fixed values are in `test-files/data/exprt-listing.js`. The tests are independent: one failing doesn't stop the others.
+
+| ID | Test | Tag | Expected result |
+|----|------|-----|-----------------|
+| TC-LIST-001 | Verify able to filter Applications by status | `@check` `@smoke` | Each status (Draft, Pending Action, In Progress, Approved, Rejected) shows only cards with that status, its count matches "N results", and the counts add up to All. |
+| TC-LIST-002 | Verify able to filter Applications by Type | `@check` `@smoke` | Filter > Type > New or Renew shows only that type, with a chip; New + Renew = all; removing the chip shows every application. |
+| TC-LIST-003 | Verify able to filter Applications by Division | `@check` `@smoke` | Filter > Division > KUCHING shows exactly the applications whose Place of Employment is in Kuching (drafts have none yet), with a chip. |
+| TC-LIST-004 | Verify able to filter Applications by MSIC Code | `@check` `@smoke` | Filter > MSIC Code > 96099 shows exactly the applications with that code in the list data, with a chip. |
+| TC-LIST-005 | Verify able to filter Applications by Date Applied | `@check` `@smoke` | From/To over the month of an application shows exactly the applications applied in that month (drafts have only a Date Saved), with a "dd/mm/yyyy - dd/mm/yyyy" chip. |
+| TC-LIST-006 | Verify able to filter Applications by Expatriate Name | `@check` `@smoke` | A full name, then part of it in lower case, show exactly that expatriate's applications; a name nobody has shows "No applications found". Also checks Clear (see Findings). |
+| TC-LIST-007 | Verify able to filter Applications by Passport No. and NRIC Number | `@check` `@smoke` | A passport and an NRIC from the list show exactly their applications; an NRIC nobody has (000000000000) shows none. Also checks an NRIC with letters (see Findings). |
+| TC-LIST-008 | Verify able to combine filters and remove them one by one | `@check` `@smoke` | Type Renew plus Division KUCHING show both chips and only applications matching both; removing one chip leaves the other filter; removing both shows every application. |
+| TC-LIST-009 | Verify able to sort Applications by date | `@check` `@smoke` | Sort by Date > Descending lists the newest date first, Ascending the oldest first. |
+| TC-LIST-010 | Verify able to change pages and rows per page | `@check` `@smoke` | Every page shows different applications and each application is on exactly one page; "<" is disabled on page 1 and ">" on the last; Rows per page 100 shows every application on one page. |
+| TC-LIST-011 | Verify able to search every application number | `@check` `@smoke` | Each application number on the list finds its card; lower case and the first 4 characters find it too; a number nobody has shows "No applications found"; clearing shows every application. |
+| TC-LIST-012 | Verify able to use status, Filter, Sort and Search on Licences | `@check` `@smoke` | The status counts add up to All; Filter offers Division, MSIC Code, Date Applied, Expatriate Name, Passport No. and NRIC Number (no Type); Sort offers Ascending and Descending; search works. The demo company has no licence yet, so the Licence filters are checked for their options only (a "Not checked" note in the report). |
 
 ### `exprt-login-and-access.test.js` (`npm run test:exprt:login`)
 
@@ -314,7 +338,9 @@ None recorded yet. When a test finds one, mark it with `test.fail(true, 'Known b
 
 ### Findings to confirm with the developers
 
-- **Search misses an existing draft.** On the Applications Listing, searching for the draft `IE68P4` showed "0 results" although it was listed on page 2; searching for the draft `MB115Z` at the same time found it (31 Dec 2026, v1.10.0-beta.1). Both drafts have since been deleted. To check again in the list tests.
+- **Search once missed a new draft.** Searching for the draft `IE68P4` right after it was created showed "0 results" although it was listed on page 2, while the draft `MB115Z` was found (31 Dec 2026, v1.10.0-beta.1). TC-LIST-011 now searches every application number and found all of them, so it has not happened again; it may only affect a draft created moments before.
+- **Clear does not remove a filter.** In Expatriate Name (and the other text filters), Clear empties the box but the chip stays and the list stays filtered; only the X on the chip removes the filter (TC-LIST-006 adds a "Finding" note when this happens).
+- **NRIC Number with letters lists applications.** NRIC Number `ZZZZZZ` shows the 4 applications that have expatriates instead of none; a 12-digit NRIC nobody has correctly shows none. The filter seems to drop letters and then match everything (TC-LIST-007 adds a "Finding" note).
 - **System Users does not list the logged-in user.** Roles & Permissions for the demo company lists one user (`sansolstesting@outlook.com`, company_admin), not the account the tests log in with.
 
 > **One run at a time:** the same account logging in elsewhere ends the older session. Don't run the tests in two places at once (for example the terminal and the editor's Testing panel, or a manual login in a browser).
@@ -327,7 +353,9 @@ None recorded yet. When a test finds one, mark it with `test.fail(true, 'Known b
 
 | Command | What it does |
 |---|---|
-| `npm run test:exprt` | Default read-only checks: the health check (TC-CHECK-001 to 008). Safe on every environment, including live. This is the command for CI. About 1.5 minutes. |
+| `npm run test:exprt` | Default read-only checks: the health check (TC-CHECK-001 to 008) and the list checks (TC-LIST-001 to 012). Safe on every environment, including live. This is the command for CI. About 3.5 minutes. |
+| `npm run test:exprt:listing` | Runs `exprt-listing.test.js` only: TC-LIST-001 to 012 (statuses, every Filter item, combined filters, sort, pages, search, Licences). Read-only. About 2 minutes. |
+| `npm run test:exprt:listing:headed` | Same as above, with a visible browser |
 | `npm run test:exprt:headed` | Same as `npm run test:exprt`, with a visible browser |
 | `npm run test:exprt:end2end` | Everything in business order, in one run and one report: the health check, login, then the employer application, officer approval and payment, then eVDR. A test whose earlier test failed is not run. Demo only. |
 | `npm run test:exprt:end2end:headed` | Same as `npm run test:exprt:end2end`, with a visible browser (the admin test opens one browser window per officer) |
@@ -359,8 +387,9 @@ Every command writes **one report** covering all the tests it ran. It is saved i
 
 | Command | Report |
 |---|---|
-| `npm run test:exprt` | `reports/test-exprt/<date_time>.html` (health check: 8 tests) |
-| `npm run test:exprt:end2end` | `reports/test-exprt-end2end/<date_time>.html` (health check, login, autofill, admin approval and eVDR: 12 tests) |
+| `npm run test:exprt` | `reports/test-exprt/<date_time>.html` (health check and lists: 20 tests) |
+| `npm run test:exprt:listing` | `reports/test-exprt-listing/<date_time>.html` |
+| `npm run test:exprt:end2end` | `reports/test-exprt-end2end/<date_time>.html` (health check, lists, login, autofill, admin approval and eVDR: 24 tests) |
 | `npm run test:exprt:login` | `reports/test-exprt-login/<date_time>.html` |
 | `npm run test:exprt:autofill` | `reports/test-exprt-autofill/<date_time>.html` |
 | `npm run test:exprt:admin` | `reports/test-exprt-admin/<date_time>.html` |
@@ -369,7 +398,7 @@ Every command writes **one report** covering all the tests it ran. It is saved i
 
 A `:headed` script uses the same folder as its base script (`test:exprt:admin:headed` goes to `test-exprt-admin`). The report heading shows the exact command that was run.
 
-- Tests are grouped by feature (the cyan rows), in business order: health check, login, AL application, officer approval and payment, eVDR.
+- Tests are grouped by feature (the cyan rows), in business order: health check, lists, login, AL application, officer approval and payment, eVDR.
 - If an earlier test fails, the later ones are listed as **NOT RUN** in the same report.
 - While the run goes on, each test file's results are printed in the terminal as soon as that file finishes. The terminal ends with the totals for the whole run and the path to the report.
 - The report is written and opened at the end of the run. It doesn't open in CI (when `CI=true`), and you can turn it off locally with `OPEN_REPORT=false` in `.env`.

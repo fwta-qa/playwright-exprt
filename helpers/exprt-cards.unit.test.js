@@ -2,7 +2,47 @@
 // Run: npm run test:exprt:unit
 const test = require('node:test');
 const assert = require('node:assert');
-const { referenceFromCard, statusFromCard, referenceFromForm, applicationIdFromUrl, referenceForId } = require('./exprt-cards');
+const {
+  referenceFromCard, statusFromCard, referenceFromForm, applicationIdFromUrl, referenceForId,
+  typeFromCard, dateFromCard, msicFromCard, placeFromCard, isSorted, referencesForApplicant, referencesForMsic,
+} = require('./exprt-cards');
+
+const APPROVED = 'APPROVED NEW PAID Application No. EP HR54E7 Date Applied 21/09/2026 Sector Service MSIC Code 96099 - OTHER SERVICE ACTIVITIES N.E.C Place of Employment BLOCK B, KUCHING BUSINESS PARK, OFF JALAN ROCK, 93000, SARAWAK 1 Expatriates 1 worker';
+const DRAFT = 'DRAFT RENEW Application No. EP CWY2XL Date Saved 31/12/2026 Sector Service MSIC Code - Place of Employment - 0 Expatriates Delete';
+
+test('reads the type, date, MSIC code and place of employment from a card', () => {
+  assert.strictEqual(typeFromCard(APPROVED), 'NEW');
+  assert.strictEqual(typeFromCard(DRAFT), 'RENEW');
+  assert.deepStrictEqual(dateFromCard(APPROVED), { kind: 'Applied', iso: '2026-09-21' });
+  assert.deepStrictEqual(dateFromCard(DRAFT), { kind: 'Saved', iso: '2026-12-31' });
+  assert.strictEqual(msicFromCard(APPROVED), '96099 - OTHER SERVICE ACTIVITIES N.E.C');
+  assert.strictEqual(msicFromCard(DRAFT), null);
+  assert.strictEqual(placeFromCard(APPROVED), 'BLOCK B, KUCHING BUSINESS PARK, OFF JALAN ROCK, 93000, SARAWAK');
+  assert.strictEqual(placeFromCard(DRAFT), null);
+  assert.strictEqual(typeFromCard('No applications found'), null);
+});
+
+test('checks the order of dates', () => {
+  assert.strictEqual(isSorted(['2026-12-31', '2026-12-31', '2026-12-23', '2026-09-21'], 'Descending'), true);
+  assert.strictEqual(isSorted(['2026-09-21', '2026-12-23', '2026-12-31'], 'Ascending'), true);
+  assert.strictEqual(isSorted(['2026-09-21', '2026-12-23'], 'Descending'), false);
+  assert.strictEqual(isSorted([], 'Ascending'), true);
+});
+
+test('finds the applications of an expatriate in the list API answer', () => {
+  const list = { expat_applications: [
+    { expat_application: { application_no: 'HR54E7', company_msic: '96099' }, applicants: [{ name: 'Mutusamy Gupta', passport_no: 'A21418856', ic_no: null }] },
+    { expat_application: { application_no: '2ENY80', company_msic: '96099' }, applicants: [{ name: 'Farid Hassan', passport_no: 'A68920428', ic_no: '991014123446' }] },
+    { expat_application: { application_no: 'CWY2XL', company_msic: null }, expat_application_data: { msic: '96099 - OTHER' }, applicants: [] },
+    { expat_application: { application_no: 'ABC123', company_msic: '47111' }, applicants: [] },
+  ] };
+  assert.deepStrictEqual(referencesForApplicant(list, 'name', 'gupta'), ['HR54E7']);
+  assert.deepStrictEqual(referencesForApplicant(list, 'passport_no', 'A6892'), ['2ENY80']);
+  assert.deepStrictEqual(referencesForApplicant(list, 'ic_no', '991014123446'), ['2ENY80']);
+  assert.deepStrictEqual(referencesForApplicant(list, 'ic_no', '000000000000'), []);
+  assert.deepStrictEqual(referencesForMsic(list, '96099'), ['HR54E7', '2ENY80', 'CWY2XL']);
+  assert.deepStrictEqual(referencesForMsic(null, '96099'), []);
+});
 
 test('reads the application number from a card, with or without spaces', () => {
   assert.strictEqual(referenceFromCard('DRAFT NEW Application No. EP QJNBLI Date Saved 21/09/2026'), 'QJNBLI');
