@@ -6,6 +6,9 @@
   "scripts": {
     "test:exprt": "playwright test",
     "test:exprt:headed": "playwright test --headed",
+    "test:exprt:login": "playwright test --project=login --no-deps",
+    "test:exprt:login:headed": "playwright test --project=login --no-deps --headed",
+    "test:exprt:login:smoke": "playwright test --project=login --no-deps --grep @smoke",
     "test:exprt:autofill": "playwright test --project=autofill --no-deps",
     "test:exprt:autofill:headed": "playwright test --project=autofill --no-deps --headed",
     "test:exprt:admin": "playwright test --project=admin --no-deps",

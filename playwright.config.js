@@ -37,14 +37,21 @@ module.exports = defineConfig({
     video: 'retain-on-failure',
   },
 
-  // Business order for the full run (`npm run test:exprt`): autofill -> admin -> evdr.
+  // Business order for the full run (`npm run test:exprt`): login -> autofill -> admin -> evdr.
   // Each project depends on the one before, so a failure stops the rest, and all three end up in ONE report.
   // The single-feature scripts (`test:exprt:admin` and so on) use --no-deps, so they run only that file.
   projects: [
     {
+      // SSO login, company choice and EXPRT access. Read-only. Runs first: if it fails, nothing else runs.
+      name: 'login',
+      testMatch: /exprt-login-and-access\.test\.js$/,
+      timeout: 120000,
+    },
+    {
       // Employer: fills in (and with SUBMIT_APPLICATION=true submits) an AL application.
       name: 'autofill',
       testMatch: /exprt-al-autofill\.test\.js$/,
+      dependencies: ['login'],
     },
     {
       // Officers approve the application stage by stage, then the employer pays.
