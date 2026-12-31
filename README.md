@@ -1,6 +1,6 @@
 # EXPRT — Automated Test Guide
 
-Playwright tests for the **EXPRT** module (Expatriate AL / Approval Letter application) on the Aliance SSO / Genesis portal. The tests log in through SSO, fill in and submit an AL application, walk it through every officer's approval and the payment, then submit the worker through eVDR. Every test changes real data, so they are for demo and test environments only.
+Playwright tests for the **EXPRT** module (Expatriate AL / Approval Letter application) on the Aliance SSO / Genesis portal. The tests log in through SSO, choose the company and open EXPRT, then fill in and submit an AL application, walk it through every officer's approval and the payment, and submit the worker through eVDR. The login test only reads; every other test changes real data, so it is for demo and test environments only.
 
 ---
 
@@ -10,13 +10,13 @@ Playwright tests for the **EXPRT** module (Expatriate AL / Approval Letter appli
 
 Every script, the test files it runs, whether it is safe on the live site, and about how long it takes. Times have not been measured yet; they depend mostly on `EXPAT_COUNT` (each extra worker adds a full 5-page worker form) and on how many officer stages the application goes through. A `:headed` script runs the same tests with a visible browser.
 
-**Safe on live** means the script only reads: it creates, submits, approves or pays for nothing. EXPRT has no read-only test yet, so every script is **No**. The admin and eVDR tests also need the QA Tools API, which only exists on demo.
+**Safe on live** means the script only reads: it creates, submits, approves or pays for nothing. So far only the login test (`test:exprt:login`) is read-only; the scripts marked **No** change real data. The admin and eVDR tests also need the QA Tools API, which only exists on demo.
 
 ### Main levels
 
 | Script | Test files it runs | Safe on live? | Time |
 |--------|--------------------|---------------|------|
-| `npm run test:exprt` | `exprt-al-autofill`, then `exprt-admin-approval`, then `exprt-evdr-submission` (3 tests, one report) | **No**: creates 1 application (submits it if `SUBMIT_APPLICATION=true`), approves and pays for it, submits its worker through eVDR; demo only | not measured |
+| `npm run test:exprt` | `exprt-login-and-access`, then `exprt-al-autofill`, `exprt-admin-approval` and `exprt-evdr-submission` (4 tests, one report). If the login fails, nothing else runs. | **No**: creates 1 application (submits it if `SUBMIT_APPLICATION=true`), approves and pays for it, submits its worker through eVDR; demo only | not measured |
 | `npm run test:exprt:headed` | Same as `test:exprt` | **No** | not measured |
 
 ### One feature at a time
@@ -25,6 +25,8 @@ The scripts below run one test file only (`--no-deps`), without the tests before
 
 | Script | Test files it runs | Safe on live? | Time |
 |--------|--------------------|---------------|------|
+| `npm run test:exprt:login` (`:headed`) | `exprt-login-and-access` (1 test: login, company, open EXPRT) | **Yes** | about 45 s |
+| `npm run test:exprt:login:smoke` | `exprt-login-and-access`, `@smoke` test (1 test) | **Yes** | about 45 s |
 | `npm run test:exprt:autofill` (`:headed`) | `exprt-al-autofill` (1 test: the employer AL application) | **No**: creates 1 application; submits it only if `SUBMIT_APPLICATION=true` | not measured |
 | `npm run test:exprt:admin` (`:headed`) | `exprt-admin-approval` (1 test: every officer stage, Promote Proforma, payment) | **No**: approves and pays for 1 application (only advances stages if `ADMIN_ACCEPT_REVIEW=true`); demo only | not measured |
 | `npm run test:exprt:evdr` (`:headed`) | `exprt-evdr-submission` (1 test: employer and officer eVDR submission) | **No**: submits 1 worker through eVDR; demo only | not measured |
@@ -68,7 +70,15 @@ npx playwright install chromium
 
 **3. Create your `.env`.** Copy `env.example` to `.env` and fill in the values (see [Configuration](#configuration)). Point `PDF_UPLOAD_PATH` at a folder that has every [upload file](#upload-files).
 
-**4. Run the employer application:**
+**4. Check the login** (read-only: logs in, chooses the company and opens EXPRT):
+
+```
+npm run test:exprt:login
+```
+
+To watch it in a real browser window, run `npm run test:exprt:login:headed`.
+
+**5. Run the employer application:**
 
 ```
 npm run test:exprt:autofill
@@ -149,6 +159,7 @@ The autofill test uploads these files. It takes them from the folder that `PDF_U
 ```
 playwright-exprt/
 ├── test-files/
+│   ├── exprt-login-and-access.test.js   ← read-only: SSO login, choose the company, open EXPRT (TC-EXPRT-001)
 │   ├── exprt-al-autofill.test.js        ← employer: fills in (and optionally submits) an AL application
 │   ├── exprt-admin-approval.test.js     ← officers: every approval stage, Promote Proforma, then the employer pays
 │   └── exprt-evdr-submission.test.js    ← eVDR: employer submits the worker, then the JIMS HQ officer submits it
@@ -171,7 +182,7 @@ playwright-exprt/
 └── .env                                 ← your settings (not in git)
 ```
 
-The tests run as three Playwright projects in business order: `autofill`, then `admin` (depends on `autofill`), then `evdr` (depends on `admin`). `npm run test:exprt` runs all three in one Playwright run, so they end up in one report; if one fails, the next is not run and shows as **NOT RUN**. The single-feature scripts use `--no-deps`, so `npm run test:exprt:admin` runs only the admin test.
+The tests run as four Playwright projects in business order: `login`, then `autofill` (depends on `login`), `admin` (depends on `autofill`) and `evdr` (depends on `admin`). `npm run test:exprt` runs all four in one Playwright run, so they end up in one report; if one fails, the next is not run and shows as **NOT RUN**. The single-feature scripts use `--no-deps`, so `npm run test:exprt:admin` runs only the admin test.
 
 ---
 
@@ -194,6 +205,16 @@ When there is one, the pipeline needs the same setup as HAVEN:
 ## What the Test Checks
 
 Each file is one long test that runs the whole flow.
+
+### `exprt-login-and-access.test.js` (`npm run test:exprt:login`)
+
+The same as HAVEN's login test, with one extra step: an EXPRT employer account belongs to a company, so after login the employer chooses the company (`COMPANY_NAME`) before the EXPRT tile appears. Read-only.
+
+| ID | Test | Tag | Expected result |
+|----|------|-----|-----------------|
+| TC-EXPRT-001 | Verify able to log in with OTP, choose the company and open EXPRT | `@login` `@smoke` | Logs in with the OTP and leaves the SSO login page. The company list shows `COMPANY_NAME`; after choosing it the dashboard shows the EXPRT tile; clicking it opens the EXPRT applications page (`/sansols/expat/applications/` on demo). |
+
+The test stops straight away if `GMAIL_ADDRESS` or `COMPANY_NAME` is not set. Checks of the SSO login page itself (bad email, wrong OTP, throttle) belong to the SSO module's tests.
 
 ### `exprt-al-autofill.test.js` (`npm run test:exprt:autofill`)
 
@@ -283,8 +304,11 @@ None recorded yet.
 
 | Command | What it does |
 |---|---|
-| `npm run test:exprt` | The whole flow in business order, in one run and one report: employer application, then officer approval and payment, then eVDR. A test whose earlier test failed is not run. Demo only. |
+| `npm run test:exprt` | The whole flow in business order, in one run and one report: login, then the employer application, officer approval and payment, then eVDR. A test whose earlier test failed is not run. Demo only. |
 | `npm run test:exprt:headed` | Same as `npm run test:exprt`, with a visible browser (the admin test opens one browser window per officer) |
+| `npm run test:exprt:login` | Runs `exprt-login-and-access.test.js`: SSO login with the OTP, choose the company, open EXPRT. Read-only. About 45 seconds. |
+| `npm run test:exprt:login:headed` | Same as above, with a visible browser |
+| `npm run test:exprt:login:smoke` | Same as `npm run test:exprt:login`: the login happy path has one test (`@smoke`) |
 | `npm run test:exprt:autofill` | Runs `exprt-al-autofill.test.js` only: the employer AL application. Submits only with `SUBMIT_APPLICATION=true`. |
 | `npm run test:exprt:autofill:headed` | Same as above, with a visible browser |
 | `npm run test:exprt:admin` | Runs `exprt-admin-approval.test.js` only: every officer stage, Promote Proforma and the payment. Uses the last application from `.test-state/` or `APPLICATION_ID`. |
@@ -310,7 +334,8 @@ Every command writes **one report** covering all the tests it ran. It is saved i
 
 | Command | Report |
 |---|---|
-| `npm run test:exprt` | `reports/test-exprt/<date_time>.html` (autofill, admin approval and eVDR: 3 tests) |
+| `npm run test:exprt` | `reports/test-exprt/<date_time>.html` (login, autofill, admin approval and eVDR: 4 tests) |
+| `npm run test:exprt:login` | `reports/test-exprt-login/<date_time>.html` |
 | `npm run test:exprt:autofill` | `reports/test-exprt-autofill/<date_time>.html` |
 | `npm run test:exprt:admin` | `reports/test-exprt-admin/<date_time>.html` |
 | `npm run test:exprt:evdr` | `reports/test-exprt-evdr/<date_time>.html` |
@@ -318,7 +343,7 @@ Every command writes **one report** covering all the tests it ran. It is saved i
 
 A `:headed` script uses the same folder as its base script (`test:exprt:admin:headed` goes to `test-exprt-admin`). The report heading shows the exact command that was run.
 
-- Tests are grouped by feature (the cyan rows), in business order: AL application, officer approval and payment, eVDR.
+- Tests are grouped by feature (the cyan rows), in business order: login, AL application, officer approval and payment, eVDR.
 - If an earlier test fails, the later ones are listed as **NOT RUN** in the same report.
 - While the run goes on, each test file's results are printed in the terminal as soon as that file finishes. The terminal ends with the totals for the whole run and the path to the report.
 - The report is written and opened at the end of the run. It doesn't open in CI (when `CI=true`), and you can turn it off locally with `OPEN_REPORT=false` in `.env`.
