@@ -1,6 +1,6 @@
 # EXPRT — Automated Test Guide
 
-Playwright tests for the **EXPRT** module (Expatriate AL / Approval Letter application) on the Aliance SSO / Genesis portal. The tests log in through SSO, choose the company and open EXPRT, then fill in and submit an AL application, walk it through every officer's approval and the payment, and submit the worker through eVDR. The login test only reads; every other test changes real data, so it is for demo and test environments only.
+Playwright tests for the **EXPRT** module (Expatriate AL / Approval Letter application) on the Aliance SSO / Genesis portal. The tests log in through SSO, choose the company and open EXPRT, and either look at every page (the health check, safe on any environment) or fill in and submit an AL application, walk it through every officer's approval and the payment, and submit the worker through eVDR (demo and test environments only).
 
 ---
 
@@ -10,14 +10,16 @@ Playwright tests for the **EXPRT** module (Expatriate AL / Approval Letter appli
 
 Every script, the test files it runs, whether it is safe on the live site, and about how long it takes. Times have not been measured yet; they depend mostly on `EXPAT_COUNT` (each extra worker adds a full 5-page worker form) and on how many officer stages the application goes through. A `:headed` script runs the same tests with a visible browser.
 
-**Safe on live** means the script only reads: it creates, submits, approves or pays for nothing. So far only the login test (`test:exprt:login`) is read-only; the scripts marked **No** change real data. The admin and eVDR tests also need the QA Tools API, which only exists on demo.
+**Safe on live** means the script only reads: it creates, submits, approves or pays for nothing. The only exception is TC-CHECK-007 and 008, which open New and Renew Application (EXPRT creates a draft as soon as Proceed is clicked) and then delete exactly that draft. Scripts marked **No** change real data. The admin and eVDR tests also need the QA Tools API, which only exists on demo.
 
 ### Main levels
 
 | Script | Test files it runs | Safe on live? | Time |
 |--------|--------------------|---------------|------|
-| `npm run test:exprt` | `exprt-login-and-access`, then `exprt-al-autofill`, `exprt-admin-approval` and `exprt-evdr-submission` (4 tests, one report). If the login fails, nothing else runs. | **No**: creates 1 application (submits it if `SUBMIT_APPLICATION=true`), approves and pays for it, submits its worker through eVDR; demo only | not measured |
-| `npm run test:exprt:headed` | Same as `test:exprt` | **No** | not measured |
+| `npm run test:exprt` | `exprt-health-check` (8 tests) | **Yes** | about 1.5 min |
+| `npm run test:exprt:headed` | Same as `test:exprt` | **Yes** | about 1.5 min |
+| `npm run test:exprt:end2end` | `exprt-health-check`, then `exprt-login-and-access`, `exprt-al-autofill`, `exprt-admin-approval` and `exprt-evdr-submission` (12 tests, one report). If a health check fails, nothing else runs. | **No**: creates 1 application (submits it if `SUBMIT_APPLICATION=true`), approves and pays for it, submits its worker through eVDR; demo only | not measured |
+| `npm run test:exprt:end2end:headed` | Same as `test:exprt:end2end` | **No** | not measured |
 
 ### One feature at a time
 
@@ -36,11 +38,11 @@ The scripts below run one test file only (`--no-deps`), without the tests before
 | Script | What it does | Safe on live? | Time |
 |--------|--------------|---------------|------|
 | `npm run test:exprt:list` | Lists every test without running it | **Yes** | a few seconds |
-| `npm run test:exprt:unit` | Unit tests for the report naming and clean-up rules (`reporters/*.unit.test.js`). No browser, no site, no settings. | **Yes** | about 1 s |
+| `npm run test:exprt:unit` | Unit tests for the report naming and clean-up rules (`reporters/*.unit.test.js`) and for reading the application cards (`helpers/exprt-cards.unit.test.js`). No browser, no site, no settings. | **Yes** | about 1 s |
 | `npm run test:exprt:ui` | Opens Playwright's interactive UI runner | Depends on what you run | — |
 | `npm run report:exprt` | Opens the interactive report of the last run | **Yes** | instant |
 
-**What each feature script needs first:** `admin` needs a Submitted application (run `test:exprt:autofill` with `SUBMIT_APPLICATION=true`, or set `APPLICATION_ID` and `APPLICATION_REF_NO`), and `evdr` needs an application that is approved **and** paid (run `test:exprt:admin` with `ADMIN_ACCEPT_REVIEW=true`). `npm run test:exprt` runs them in that order. See [How the tests hand off](#how-the-tests-hand-off).
+**What each feature script needs first:** `admin` needs a Submitted application (run `test:exprt:autofill` with `SUBMIT_APPLICATION=true`, or set `APPLICATION_ID` and `APPLICATION_REF_NO`), and `evdr` needs an application that is approved **and** paid (run `test:exprt:admin` with `ADMIN_ACCEPT_REVIEW=true`). `npm run test:exprt:end2end` runs them in that order. See [How the tests hand off](#how-the-tests-hand-off).
 
 The full list of commands, with what each one checks, is under [Useful Commands](#useful-commands).
 
@@ -70,13 +72,13 @@ npx playwright install chromium
 
 **3. Create your `.env`.** Copy `env.example` to `.env` and fill in the values (see [Configuration](#configuration)). Point `PDF_UPLOAD_PATH` at a folder that has every [upload file](#upload-files).
 
-**4. Check the login** (read-only: logs in, chooses the company and opens EXPRT):
+**4. Run the health check** (read-only: logs in, chooses the company and looks at every EXPRT page):
 
 ```
-npm run test:exprt:login
+npm run test:exprt
 ```
 
-To watch it in a real browser window, run `npm run test:exprt:login:headed`.
+To watch it in a real browser window, run `npm run test:exprt:headed`.
 
 **5. Run the employer application:**
 
@@ -159,6 +161,7 @@ The autofill test uploads these files. It takes them from the folder that `PDF_U
 ```
 playwright-exprt/
 ├── test-files/
+│   ├── exprt-health-check.test.js       ← read-only health check, what `npm run test:exprt` runs (TC-CHECK-001 to 008)
 │   ├── exprt-login-and-access.test.js   ← read-only: SSO login, choose the company, open EXPRT (TC-EXPRT-001)
 │   ├── exprt-al-autofill.test.js        ← employer: fills in (and optionally submits) an AL application
 │   ├── exprt-admin-approval.test.js     ← officers: every approval stage, Promote Proforma, then the employer pays
@@ -166,6 +169,9 @@ playwright-exprt/
 ├── helpers/
 │   ├── login-helpers.js                 ← SSO login and OTP, company and module selection, officer login
 │   ├── qa-api-helpers.js                ← QA Tools API: REQUIRED officer lookup, Promote Proforma
+│   ├── exprt-auth.js                    ← the employer's way into EXPRT as report steps: login, company, open EXPRT
+│   ├── exprt-cards.js                   ← reads application cards and numbers (pure; exprt-cards.unit.test.js)
+│   ├── exprt-cleanup.js                 ← finds an application card and deletes a draft the test created
 │   └── test-case.js                     ← testCase(), recordTestData() and attachScreenshot() for the report
 ├── reporters/                           ← the same files as HAVEN's reporters/
 │   ├── file-report.js                   ← writes one report per run (all the tests the command ran)
@@ -182,21 +188,22 @@ playwright-exprt/
 └── .env                                 ← your settings (not in git)
 ```
 
-The tests run as four Playwright projects in business order: `login`, then `autofill` (depends on `login`), `admin` (depends on `autofill`) and `evdr` (depends on `admin`). `npm run test:exprt` runs all four in one Playwright run, so they end up in one report; if one fails, the next is not run and shows as **NOT RUN**. The single-feature scripts use `--no-deps`, so `npm run test:exprt:admin` runs only the admin test.
+The tests run as five Playwright projects in business order: `check` (health check) first, then `login` (depends on `check`), `autofill` (depends on `login`), `admin` (depends on `autofill`) and `evdr` (depends on `admin`). `npm run test:exprt` runs only `check`. `npm run test:exprt:end2end` runs all five in one Playwright run, so they end up in one report; if one fails, the next is not run and shows as **NOT RUN**. The single-feature scripts use `--no-deps`, so `npm run test:exprt:admin` runs only the admin test.
 
 ---
 
 ## Running in GitHub Actions
 
-Not set up yet. In CI each module runs only its read-only `test:<module>` command, and every EXPRT test changes data (it creates, approves and pays for an application), so there is nothing safe to schedule yet. A read-only EXPRT health check (log in, open every EXPRT page, view-only QA Tools lookup) would be the first thing to add.
+Use `npm run test:exprt` in CI. It is read-only, so it is safe against any environment, including live. It creates one New and one Renew draft and deletes them again (see TC-CHECK-007 and 008). No workflow is in the repository yet; the HAVEN README has an example to copy, with `exprt` in place of `haven`.
 
-When there is one, the pipeline needs the same setup as HAVEN:
+The pipeline needs:
 
 | Item | Detail |
 |------|--------|
 | Node.js | 22 |
 | Install | `npm ci`, then `npx playwright install --with-deps chromium` |
-| Secrets | `SSO_URL`, `GMAIL_ADDRESS`, `DECOY_OTP_CODE`, `COMPANY_NAME`, and `QA_TOOLS_USERNAME` / `QA_TOOLS_PASSWORD` if the QA checks should run. Store them as repository secrets. |
+| Secrets | `SSO_URL`, `GMAIL_ADDRESS`, `DECOY_OTP=true`, `DECOY_OTP_CODE`, `COMPANY_NAME`. Store them as repository secrets. The health check doesn't use the QA Tools API. |
+| `CI` | GitHub Actions sets `CI=true`, which stops the report from opening in a browser. |
 | `concurrency` | One group per test account: a second login on the same account ends the first session. |
 | Artifacts | Upload the reports with `if: always()`, name `exprt-reports-${{ github.run_number }}`, `retention-days: 30` (storage is shared with SANSOLS and HAVEN on the same repository). |
 
@@ -204,7 +211,22 @@ When there is one, the pipeline needs the same setup as HAVEN:
 
 ## What the Test Checks
 
-Each file is one long test that runs the whole flow.
+### `exprt-health-check.test.js` (`npm run test:exprt`)
+
+A read-only check of every EXPRT page. It logs in once (choosing the company) and the eight tests run in order in the same browser session. If the login fails, the rest are skipped.
+
+| ID | Test | Tag | Expected result |
+|----|------|-----|-----------------|
+| TC-CHECK-001 | Verify able to log in, choose the company and open EXPRT | `@check` | Logs in with the OTP, chooses `COMPANY_NAME`, clicks EXPRT, and the new tab opens on the Applications Listing. |
+| TC-CHECK-002 | Verify able to view the Applications Listing | `@check` | **EP** in the menu opens Applications Listing with the status filters (All, Draft, Pending Action, In Progress, Approved, Rejected), Filter, Sort by Date, Search, the "+" button and its number of results. The site version from the footer is added to the report. |
+| TC-CHECK-003 | Verify able to view the Licences listing | `@check` | **Labour Licence** opens Licences with its status filters (All, Pending Action, In Progress, Approved, Rejected), Filter, Sort by Date, Search and its number of results. |
+| TC-CHECK-004 | Verify able to view Roles & Permissions | `@check` | **Settings** opens Roles & Permissions with Roles Management, Permissions Management, the company roles (Company Admin and so on) and the System Users table. Nothing is changed. |
+| TC-CHECK-005 | Verify able to open an application | `@check` | Clicking the first application that is not a draft opens Application Details with its number, status and sections 01 to 04 (a draft opens its form). Nothing is changed. |
+| TC-CHECK-006 | Verify able to open a labour licence | `@check` | Clicking the first licence opens it. **Skipped** when the company has no licence (the demo company has none yet), so this check has not run on demo. |
+| TC-CHECK-007 | Verify able to open a New Application draft and delete it | `@check` | "+" offers New and Renew Application. New Application > Employment Pass (SELECT) > Proceed on Important Notes opens "Add New Application" with the application number. The draft is deleted afterwards (Delete, "Confirm Deletion", DELETE) and is no longer listed. |
+| TC-CHECK-008 | Verify able to open a Renew Application draft and delete it | `@check` | The same with Renew Application: the draft opens on "Add Renewal Application" and is deleted afterwards. |
+
+EXPRT creates the draft as soon as Proceed is clicked. TC-CHECK-007 and 008 delete exactly the draft they created, found by the number on the form, even when a check fails. If the form never opened, the draft is the one application that was not in the list before the test. If the test cannot tell which draft it created, it deletes nothing and adds a "Finding" note to the report.
 
 ### `exprt-login-and-access.test.js` (`npm run test:exprt:login`)
 
@@ -292,7 +314,8 @@ None recorded yet. When a test finds one, mark it with `test.fail(true, 'Known b
 
 ### Findings to confirm with the developers
 
-None recorded yet.
+- **Search misses an existing draft.** On the Applications Listing, searching for the draft `IE68P4` showed "0 results" although it was listed on page 2; searching for the draft `MB115Z` at the same time found it (31 Dec 2026, v1.10.0-beta.1). Both drafts have since been deleted. To check again in the list tests.
+- **System Users does not list the logged-in user.** Roles & Permissions for the demo company lists one user (`sansolstesting@outlook.com`, company_admin), not the account the tests log in with.
 
 > **One run at a time:** the same account logging in elsewhere ends the older session. Don't run the tests in two places at once (for example the terminal and the editor's Testing panel, or a manual login in a browser).
 
@@ -304,8 +327,10 @@ None recorded yet.
 
 | Command | What it does |
 |---|---|
-| `npm run test:exprt` | The whole flow in business order, in one run and one report: login, then the employer application, officer approval and payment, then eVDR. A test whose earlier test failed is not run. Demo only. |
-| `npm run test:exprt:headed` | Same as `npm run test:exprt`, with a visible browser (the admin test opens one browser window per officer) |
+| `npm run test:exprt` | Default read-only checks: the health check (TC-CHECK-001 to 008). Safe on every environment, including live. This is the command for CI. About 1.5 minutes. |
+| `npm run test:exprt:headed` | Same as `npm run test:exprt`, with a visible browser |
+| `npm run test:exprt:end2end` | Everything in business order, in one run and one report: the health check, login, then the employer application, officer approval and payment, then eVDR. A test whose earlier test failed is not run. Demo only. |
+| `npm run test:exprt:end2end:headed` | Same as `npm run test:exprt:end2end`, with a visible browser (the admin test opens one browser window per officer) |
 | `npm run test:exprt:login` | Runs `exprt-login-and-access.test.js`: SSO login with the OTP, choose the company, open EXPRT. Read-only. About 45 seconds. |
 | `npm run test:exprt:login:headed` | Same as above, with a visible browser |
 | `npm run test:exprt:login:smoke` | Same as `npm run test:exprt:login`: the login happy path has one test (`@smoke`) |
@@ -316,7 +341,7 @@ None recorded yet.
 | `npm run test:exprt:evdr` | Runs `exprt-evdr-submission.test.js` only: the eVDR submission on the employer and officer side. Needs an approved and paid application. |
 | `npm run test:exprt:evdr:headed` | Same as above, with a visible browser |
 | `npm run test:exprt:list` | Lists every test in `test-files/` without running them |
-| `npm run test:exprt:unit` | Runs the unit tests for the report naming and clean-up rules. Needs no browser, site or `.env`. About 1 second. |
+| `npm run test:exprt:unit` | Runs the unit tests for the report naming and clean-up rules and for reading the application cards. Needs no browser, site or `.env`. About 1 second. |
 | `npm run test:exprt:ui` | Opens Playwright's interactive UI runner |
 | `npm run report:exprt` | Opens the HTML report from the last run in your browser |
 
@@ -334,7 +359,8 @@ Every command writes **one report** covering all the tests it ran. It is saved i
 
 | Command | Report |
 |---|---|
-| `npm run test:exprt` | `reports/test-exprt/<date_time>.html` (login, autofill, admin approval and eVDR: 4 tests) |
+| `npm run test:exprt` | `reports/test-exprt/<date_time>.html` (health check: 8 tests) |
+| `npm run test:exprt:end2end` | `reports/test-exprt-end2end/<date_time>.html` (health check, login, autofill, admin approval and eVDR: 12 tests) |
 | `npm run test:exprt:login` | `reports/test-exprt-login/<date_time>.html` |
 | `npm run test:exprt:autofill` | `reports/test-exprt-autofill/<date_time>.html` |
 | `npm run test:exprt:admin` | `reports/test-exprt-admin/<date_time>.html` |
@@ -343,7 +369,7 @@ Every command writes **one report** covering all the tests it ran. It is saved i
 
 A `:headed` script uses the same folder as its base script (`test:exprt:admin:headed` goes to `test-exprt-admin`). The report heading shows the exact command that was run.
 
-- Tests are grouped by feature (the cyan rows), in business order: login, AL application, officer approval and payment, eVDR.
+- Tests are grouped by feature (the cyan rows), in business order: health check, login, AL application, officer approval and payment, eVDR.
 - If an earlier test fails, the later ones are listed as **NOT RUN** in the same report.
 - While the run goes on, each test file's results are printed in the terminal as soon as that file finishes. The terminal ends with the totals for the whole run and the path to the report.
 - The report is written and opened at the end of the run. It doesn't open in CI (when `CI=true`), and you can turn it off locally with `OPEN_REPORT=false` in `.env`.
