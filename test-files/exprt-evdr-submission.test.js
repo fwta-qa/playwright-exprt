@@ -1,7 +1,7 @@
-// evdr-worker-submission.test.js
+// exprt-evdr-submission.test.js
 //
-// Third leg of the AL flow, after al-autofill-form.test.js (submit) and
-// admin-approve-application.test.js (approval chain + payment):
+// Third leg of the AL flow, after exprt-al-autofill.test.js (submit) and
+// exprt-admin-approval.test.js (approval chain + payment):
 //   1. Employer side: open eVDR, pick a worker under the AL reference no.,
 //      fill Person-in-Charge details, fill the Visa Form, submit it.
 //   2. Admin side: resolve the eVDR-stage officer (role jims_hq_officer_expat)
@@ -9,7 +9,7 @@
 //
 // ID hand-off:
 // - AL application reference no.  -> APPLICATION_REF_NO / APPLICATION_ID env,
-//   or .test-state/last-application-id.json (written by al-autofill-form.test.js)
+//   or .test-state/last-application-id.json (written by exprt-al-autofill.test.js)
 // - eVDR record numeric id         -> APPLICATION_ID_EVDR env, or
 //   .test-state/last-evdr-application-id.json (written by this test, once
 //   the Visa Form page's URL is reached)
@@ -43,14 +43,14 @@ function resolveReferenceNo() {
   if (fs.existsSync(LAST_ID_PATH)) {
     const saved = JSON.parse(fs.readFileSync(LAST_ID_PATH, 'utf-8'));
     if (saved.referenceNo) {
-      console.log(`🔖 Reference No. (from last al-autofill-form.test.js run): ${saved.referenceNo}`);
+      console.log(`🔖 Reference No. (from last exprt-al-autofill.test.js run): ${saved.referenceNo}`);
       return saved.referenceNo;
     }
   }
 
   throw new Error(
     'No reference number available. Set APPLICATION_ID + APPLICATION_REF_NO in .env, ' +
-    'or run al-autofill-form.test.js with SUBMIT_APPLICATION=true first.'
+    'or run exprt-al-autofill.test.js with SUBMIT_APPLICATION=true first.'
   );
 }
 

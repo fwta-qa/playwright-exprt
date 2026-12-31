@@ -3,7 +3,7 @@
 // Custom Playwright reporter that produces a plain-language PDF summary of
 // the test run, meant for QA/stakeholders who don't need the full technical
 // HTML report. It reads the "qa-summary.json" attachment produced by
-// al-autofill-form.test.js (run metadata, ENV config, and per-phase outcome)
+// exprt-al-autofill.test.js (run metadata, ENV config, and per-phase outcome)
 // and renders it as a styled HTML page, then prints that page to PDF using
 // Chromium (same engine Playwright already uses to run tests).
 //

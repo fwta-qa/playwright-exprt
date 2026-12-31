@@ -1,4 +1,4 @@
-// admin-approve-application.test.js
+// exprt-admin-approval.test.js
 //
 // Second half of the AL flow: given a submitted application's ID, look up
 // which government officer is assigned to approve it (via the internal QA
@@ -9,7 +9,7 @@
 // - APPLICATION_ID env var (explicit override, e.g. for approving a
 //   specific past application on demand), or
 // - .test-state/last-application-id.json, written automatically by
-//   al-autofill-form.test.js right after it clicks "Submit". This lives
+//   exprt-al-autofill.test.js right after it clicks "Submit". This lives
 //   outside test-results/ deliberately, since Playwright wipes that
 //   directory at the start of every run (which would delete the hand-off
 //   file before this test could read it).
@@ -22,10 +22,10 @@ const { getApprovingOfficer, promoteProforma } = require('../helpers/qa-api-help
 
 const LAST_ID_PATH = path.resolve(__dirname, '..', '.test-state', 'last-application-id.json');
 
-// Lets admin-approve-application.test.js run standalone against a specific
+// Lets exprt-admin-approval.test.js run standalone against a specific
 // application — set both APPLICATION_ID and APPLICATION_REF_NO in .env to
 // target it directly, without needing a fresh end-to-end run of
-// al-autofill-form.test.js first. Leave both unset (or empty) to fall back
+// exprt-al-autofill.test.js first. Leave both unset (or empty) to fall back
 // to the hand-off file written by that test, as before.
 function resolveApplicationIdentifiers() {
   const envApplicationId = (process.env.APPLICATION_ID || '').trim();
@@ -51,7 +51,7 @@ function resolveApplicationIdentifiers() {
 
   throw new Error(
     'No application ID available. Either set APPLICATION_ID + APPLICATION_REF_NO in .env, ' +
-    'or run al-autofill-form.test.js first with SUBMIT_APPLICATION=true to generate one.'
+    'or run exprt-al-autofill.test.js first with SUBMIT_APPLICATION=true to generate one.'
   );
 }
 
