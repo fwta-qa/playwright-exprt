@@ -22,8 +22,8 @@ module.exports = defineConfig({
         outputDir: 'reports',
         module: 'exprt',
         // Notes the tests record that are the actual test data: shown in the Test Data column as "Type: value".
-        // (The EXPRT tests use recordTestData(), which needs no entry here.)
-        dataNoteTypes: [],
+        // (Values recorded with recordTestData() need no entry here.)
+        dataNoteTypes: ['Draft created and deleted'],
       },
     ],
     // Interactive report for the whole run, with traces and videos for failures. `npm run report:exprt` opens it.
@@ -37,14 +37,23 @@ module.exports = defineConfig({
     video: 'retain-on-failure',
   },
 
-  // Business order for the full run (`npm run test:exprt`): login -> autofill -> admin -> evdr.
+  // `npm run test:exprt` runs only `check` (read-only). Business order for the full run
+  // (`npm run test:exprt:end2end`): check -> login -> autofill -> admin -> evdr.
   // Each project depends on the one before, so a failure stops the rest, and all three end up in ONE report.
   // The single-feature scripts (`test:exprt:admin` and so on) use --no-deps, so they run only that file.
   projects: [
     {
-      // SSO login, company choice and EXPRT access. Read-only. Runs first: if it fails, nothing else runs.
+      // Read-only health check of every EXPRT page (what `npm run test:exprt` runs). Safe for live: the only
+      // drafts it creates (New and Renew Application) it deletes again. Runs first: if it fails, nothing else runs.
+      name: 'check',
+      testMatch: /exprt-health-check\.test\.js$/,
+      timeout: 120000,
+    },
+    {
+      // SSO login, company choice and EXPRT access. Read-only.
       name: 'login',
       testMatch: /exprt-login-and-access\.test\.js$/,
+      dependencies: ['check'],
       timeout: 120000,
     },
     {
