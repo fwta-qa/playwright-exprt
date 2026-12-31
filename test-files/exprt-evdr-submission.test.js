@@ -22,6 +22,7 @@ const fs = require('fs');
 const path = require('path');
 const { loginAndNavigate, selectCompany, selectModule, getLatestOpenPage, adminLoginFlow, waitForUrlOrRefresh, CONFIG } = require('../helpers/login-helpers');
 const { getApprovingOfficer } = require('../helpers/qa-api-helpers');
+const { testCase, recordTestData, attachScreenshot } = require('../helpers/test-case');
 
 const LAST_ID_PATH = path.resolve(__dirname, '..', '.test-state', 'last-application-id.json');
 const LAST_EVDR_ID_PATH = path.resolve(__dirname, '..', '.test-state', 'last-evdr-application-id.json');
@@ -103,10 +104,29 @@ function randomDate(daysBack = 730) {
 
 // ─── Test ────────────────────────────────────────────────────────────────────
 
-test.describe('EXPRT - eVDR Worker Submission', () => {
+test.describe('eVDR submission', () => {
 
-  test('Submit a worker through eVDR on both the employer and admin side', async ({ page, browser, request }) => {
+  test(
+    'TC-EVDR-001: Verify able to submit a worker through eVDR as the employer and the officer',
+    testCase({
+      tag: '@evdr',
+      data: 'An approved and paid application (.test-state or APPLICATION_REF_NO); Entry Point LTA KUCHING; random visa and BPP details',
+      actions: [
+        'Log in as the employer, open eVDR and go to the EXPAT page.',
+        'Search the application reference and pick a worker.',
+        'Fill in the Person-in-Charge details (if empty) and save.',
+        'Open the Visa Form, fill it in and upload the documents (if empty).',
+        "Click ADD TO LIST, SUBMIT and confirm the Employer's Declaration & Undertaking.",
+        'Log in as the JIMS HQ officer (from the QA Tools API), open the EVDR tab, find the application and click Submit.',
+      ],
+      expected: 'The employer submission is confirmed and the officer submits the eVDR record',
+      scenario:
+        'eVDR only lists applications that are approved and paid. A worker whose Person-in-Charge details or Visa Form were ' +
+        'filled on an earlier run skips that part.',
+    }),
+    async ({ page, browser, request }) => {
     const referenceNo = resolveReferenceNo();
+    recordTestData('Application reference', referenceNo);
     let evdrApplicationId = null; // captured once the Visa Form page loads
     let evdrPage, employeeCards, chosenIndex, cardCount, isMalaysianWorker;
 
@@ -128,7 +148,7 @@ test.describe('EXPRT - eVDR Worker Submission', () => {
         await evdrPage.waitForTimeout(1000);
       }
       console.log(`📍 eVDR EXPAT page: ${evdrPage.url()}`);
-      await evdrPage.screenshot({ path: 'test-results/evdr-landing.png', fullPage: true }).catch(() => { });
+      await attachScreenshot(evdrPage, 'evdr-landing');
     });
 
     await test.step('Employer: search by reference no. and pick a worker', async () => {
@@ -140,7 +160,7 @@ test.describe('EXPRT - eVDR Worker Submission', () => {
 
       await evdrPage.waitForLoadState('networkidle').catch(() => { });
       await evdrPage.waitForTimeout(1500);
-      await evdrPage.screenshot({ path: 'test-results/evdr-search-result.png', fullPage: true }).catch(() => { });
+      await attachScreenshot(evdrPage, 'evdr-search-result');
 
       const matchFound = await evdrPage.locator(`text=${referenceNo}`).first().isVisible({ timeout: 8000 }).catch(() => false);
       expect(matchFound, `Expected "${referenceNo}" to appear on the eVDR search results page`).toBeTruthy();
@@ -184,6 +204,7 @@ test.describe('EXPRT - eVDR Worker Submission', () => {
       isMalaysianWorker = /malaysia/i.test(chosenNationality);
 
       console.log(`🎲 Worker ${chosenIndex + 1}/${cardCount}: "${chosenEmployeeName.trim()}" — nationality: "${chosenNationality.trim()}"${isMalaysianWorker ? ' (Malaysian, Visa Branch will be skipped)' : ''}`);
+      recordTestData('Worker', `${chosenEmployeeName.trim()}, ${chosenNationality.trim() || '?'} (card ${chosenIndex + 1} of ${cardCount})`);
 
       if (picDetailsNeeded) {
         await fillPersonInChargeDetails(evdrPage, chosenCard);
@@ -224,7 +245,7 @@ test.describe('EXPRT - eVDR Worker Submission', () => {
 
       await evdrPage.waitForLoadState('networkidle').catch(() => { });
       await evdrPage.waitForTimeout(1500);
-      await evdrPage.screenshot({ path: 'test-results/evdr-employee-details-page.png', fullPage: true }).catch(() => { });
+      await attachScreenshot(evdrPage, 'evdr-employee-details-page');
 
       const visaFormBtn = evdrPage.getByRole('button', { name: /visa\s*form/i }).first()
         .or(evdrPage.locator('button:has-text("Visa Form")').first());
@@ -239,7 +260,7 @@ test.describe('EXPRT - eVDR Worker Submission', () => {
       await evdrPage.locator('text=Visa Details').first().waitFor({ state: 'visible', timeout: 15000 }).catch(() => { });
       await evdrPage.locator('text=Personal Documents').first().waitFor({ state: 'visible', timeout: 15000 }).catch(() => { });
       await evdrPage.waitForTimeout(1000);
-      await evdrPage.screenshot({ path: 'test-results/evdr-visa-form.png', fullPage: true }).catch(() => { });
+      await attachScreenshot(evdrPage, 'evdr-visa-form');
 
       // Capture the eVDR record's own numeric id from the URL, e.g.
       // .../licence_expat/?id=1481 — needed later for the QA API lookup.
@@ -247,6 +268,7 @@ test.describe('EXPRT - eVDR Worker Submission', () => {
       if (idMatch) {
         evdrApplicationId = idMatch[1];
         console.log(`🆔 Captured eVDR Application ID: ${evdrApplicationId}`);
+        recordTestData('eVDR record id', evdrApplicationId);
         const stateDir = path.resolve(__dirname, '..', '.test-state');
         fs.mkdirSync(stateDir, { recursive: true });
         fs.writeFileSync(LAST_EVDR_ID_PATH, JSON.stringify({
@@ -273,7 +295,7 @@ test.describe('EXPRT - eVDR Worker Submission', () => {
       }
 
       await fillVisaForm(evdrPage, isMalaysianWorker);
-      await evdrPage.screenshot({ path: 'test-results/evdr-visa-form-filled.png', fullPage: true }).catch(() => { });
+      await attachScreenshot(evdrPage, 'evdr-visa-form-filled');
       console.log('✅ Visa Form filled.');
     });
 
@@ -281,10 +303,10 @@ test.describe('EXPRT - eVDR Worker Submission', () => {
       // Both buttons are optional here — if the record was already
       // added/submitted on a prior run, they may simply no longer exist.
       await clickIfVisible(evdrPage, evdrPage.getByRole('button', { name: /add\s*to\s*list/i }).first(), 'ADD TO LIST');
-      await evdrPage.screenshot({ path: 'test-results/evdr-visa-form-added.png', fullPage: true }).catch(() => { });
+      await attachScreenshot(evdrPage, 'evdr-visa-form-added');
 
       await clickIfVisible(evdrPage, evdrPage.getByRole('button', { name: /^SUBMIT$/i }).first(), 'SUBMIT (Visa Dengan Rujukan)', 10000);
-      await evdrPage.screenshot({ path: 'test-results/evdr-submit-visa-list.png', fullPage: true }).catch(() => { });
+      await attachScreenshot(evdrPage, 'evdr-submit-visa-list');
 
       // Popup title reads "Employer's Declaration & Undertaking" (apostrophe-s, "&").
       const declarationPopup = evdrPage.locator('text=/Employer.?s?\\s*Declaration\\s*(&|and)\\s*Undertaking/i').first();
@@ -295,7 +317,7 @@ test.describe('EXPRT - eVDR Worker Submission', () => {
         return;
       }
       console.log("📋 Employer's Declaration & Undertaking popup detected.");
-      await evdrPage.screenshot({ path: 'test-results/evdr-employer-declaration-popup.png', fullPage: true }).catch(() => { });
+      await attachScreenshot(evdrPage, 'evdr-employer-declaration-popup');
 
       const submitDeclarationBtn = evdrPage.getByRole('button', { name: /^SUBMIT$/i }).first();
       await submitDeclarationBtn.waitFor({ state: 'visible', timeout: 8000 });
@@ -304,7 +326,7 @@ test.describe('EXPRT - eVDR Worker Submission', () => {
 
       await evdrPage.waitForLoadState('networkidle').catch(() => { });
       await evdrPage.waitForTimeout(1500);
-      await evdrPage.screenshot({ path: 'test-results/evdr-submission-complete.png', fullPage: true }).catch(() => { });
+      await attachScreenshot(evdrPage, 'evdr-submission-complete');
       console.log('🎉 Employer-side eVDR submission complete.');
     });
 
@@ -326,6 +348,7 @@ test.describe('EXPRT - eVDR Worker Submission', () => {
       }
       console.log(`📋 Officer: ${officer.email} (${officer.role}) — ${officer.office}`);
       expect(officer.email).toContain('@');
+      recordTestData('eVDR officer', `${officer.email} (${officer.role})`);
 
       const adminContext = await browser.newContext();
       try {
@@ -338,7 +361,7 @@ test.describe('EXPRT - eVDR Worker Submission', () => {
             console.log(`⚠️ Still not on the admin applications page: ${err.message}`);
           });
         }
-        await loggedInPage.screenshot({ path: 'test-results/evdr-admin-login.png', fullPage: true }).catch(() => { });
+        await attachScreenshot(loggedInPage, 'evdr-admin-login');
 
         await loggedInPage.goto('https://demo.sarawakforeignworkers.com/sansols/admin/applications/?module=expat', { waitUntil: 'networkidle' });
         await loggedInPage.waitForTimeout(1000);
@@ -350,7 +373,7 @@ test.describe('EXPRT - eVDR Worker Submission', () => {
         console.log('✅ Clicked "EVDR" tab.');
         await loggedInPage.waitForLoadState('networkidle').catch(() => { });
         await loggedInPage.waitForTimeout(1500);
-        await loggedInPage.screenshot({ path: 'test-results/evdr-admin-tab.png', fullPage: true }).catch(() => { });
+        await attachScreenshot(loggedInPage, 'evdr-admin-tab');
 
         await submitEvdrAsAdmin(loggedInPage, referenceNo);
 
@@ -381,7 +404,7 @@ async function fillPersonInChargeDetails(evdrPage, chosenCard) {
 
   await evdrPage.waitForLoadState('networkidle').catch(() => { });
   await evdrPage.waitForTimeout(1500);
-  await evdrPage.screenshot({ path: 'test-results/evdr-company-information-form.png', fullPage: true }).catch(() => { });
+  await attachScreenshot(evdrPage, 'evdr-company-information-form');
 
   const companyInfoVisible = await evdrPage.locator('text=Company Information').first().isVisible({ timeout: 8000 }).catch(() => false);
   expect(companyInfoVisible, '"Company Information" slider should open').toBeTruthy();
@@ -411,7 +434,7 @@ async function fillPersonInChargeDetails(evdrPage, chosenCard) {
     console.log('  ⚠️ "Visa Job Name" select not found — skipping.');
   }
 
-  await evdrPage.screenshot({ path: 'test-results/evdr-company-information-filled.png', fullPage: true }).catch(() => { });
+  await attachScreenshot(evdrPage, 'evdr-company-information-filled');
 
   const saveBtn = evdrPage.getByRole('button', { name: /^SAVE$/i }).first();
   await saveBtn.waitFor({ state: 'visible', timeout: 8000 });
@@ -422,7 +445,7 @@ async function fillPersonInChargeDetails(evdrPage, chosenCard) {
   // Give the slider time to close and the list to re-render before the
   // caller clicks back into the card.
   await evdrPage.waitForTimeout(2000);
-  await evdrPage.screenshot({ path: 'test-results/evdr-company-information-saved.png', fullPage: true }).catch(() => { });
+  await attachScreenshot(evdrPage, 'evdr-company-information-saved');
 }
 
 /**
@@ -578,7 +601,7 @@ async function submitEvdrAsAdmin(loggedInPage, referenceNo) {
   } else {
     console.log('⚠️ Search input not found on the EVDR tab — skipping search.');
   }
-  await loggedInPage.screenshot({ path: 'test-results/evdr-admin-search-result.png', fullPage: true }).catch(() => { });
+  await attachScreenshot(loggedInPage, 'evdr-admin-search-result');
 
   const resultCards = loggedInPage.locator('text=' + referenceNo).locator('xpath=ancestor::*[self::div or self::a][1]');
   const resultCount = await resultCards.count().catch(() => 0);
@@ -593,7 +616,7 @@ async function submitEvdrAsAdmin(loggedInPage, referenceNo) {
   await resultCards.nth(chosenIndex).click();
   await loggedInPage.waitForLoadState('networkidle').catch(() => { });
   await loggedInPage.waitForTimeout(1500);
-  await loggedInPage.screenshot({ path: 'test-results/evdr-admin-application-detail.png', fullPage: true }).catch(() => { });
+  await attachScreenshot(loggedInPage, 'evdr-admin-application-detail');
 
   // Most fields here mirror the employer's own submission and are already
   // filled — "eVisa Info" is expected to stay empty/admin-owned at this
@@ -618,6 +641,6 @@ async function submitEvdrAsAdmin(loggedInPage, referenceNo) {
 
   await loggedInPage.waitForLoadState('networkidle').catch(() => { });
   await loggedInPage.waitForTimeout(1500);
-  await loggedInPage.screenshot({ path: 'test-results/evdr-admin-submitted.png', fullPage: true }).catch(() => { });
+  await attachScreenshot(loggedInPage, 'evdr-admin-submitted');
   console.log('🎉 Admin-side eVDR submission complete.');
 }
