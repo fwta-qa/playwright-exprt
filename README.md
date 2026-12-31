@@ -1,213 +1,141 @@
-# EXPRT AL Application — Automated Test Suite
+# EXPRT — Automated Test Guide
 
-Playwright automation for the **EXPRT AL (Approval Letter) application flow** on the SANSOLS/Genesis platform, end to end:
-
-1. **Employer side (AL application)** — logs in, fills out a full AL application (Corporate Details, Expatriate Workers, Local Understudy Candidates, Supporting Documents, Employer's Declaration + e-signature), and submits it.
-2. **Admin side (approval + payment)** — resolves the assigned government officer via an internal QA API, then walks the application through the full approval hierarchy (JIMS → ILMU → JKLE → ILMU Director → State Secretary), bypasses the proforma waiting period, and completes the final payment on the employer side via the FWTA Payment Portal.
-3. **eVDR worker submission** — once approved and paid, submits the worker through the eVDR module on both the employer side (Person-in-Charge details + Visa Form) and the admin side (a separate `jims_hq_officer_expat` approval step, ahead of licence generation).
-
-All three flows use Gmail-based OTP retrieval (or a fixed "decoy" OTP for demo/dev environments), and produce QA-friendly HTML/PDF reports after every run.
+Playwright tests for the **EXPRT** module (Expatriate AL / Approval Letter application) on the Aliance SSO / Genesis portal. The tests log in through SSO, fill in and submit an AL application, walk it through every officer's approval and the payment, then submit the worker through eVDR. Every test changes real data, so they are for demo and test environments only.
 
 ---
 
-## What You Need Before Starting
+## Test Levels
 
-- A Windows computer
-- A Gmail account registered on the SSO portal (only needed if `DECOY_OTP=false`)
-- Internet access
+> **Every script name includes `exprt`** (`npm run test:exprt`, `npm run test:exprt:autofill`, `npm run report:exprt` and so on). EXPRT shares its frontend repository with SANSOLS and HAVEN, so a CI run or a report has to show which module it tested. There is no plain `npm test`.
+
+Every script, the test files it runs, whether it is safe on the live site, and about how long it takes. Times have not been measured yet; they depend mostly on `EXPAT_COUNT` (each extra worker adds a full 5-page worker form) and on how many officer stages the application goes through. A `:headed` script runs the same tests with a visible browser.
+
+**Safe on live** means the script only reads: it creates, submits, approves or pays for nothing. EXPRT has no read-only test yet, so every script is **No**. The admin and eVDR tests also need the QA Tools API, which only exists on demo.
+
+### Main levels
+
+| Script | Test files it runs | Safe on live? | Time |
+|--------|--------------------|---------------|------|
+| `npm run test:exprt` | `exprt-al-autofill`, then `exprt-admin-approval`, then `exprt-evdr-submission` (3 tests) | **No**: creates 1 application (submits it if `SUBMIT_APPLICATION=true`), approves and pays for it, submits its worker through eVDR; demo only | not measured |
+| `npm run test:exprt:headed` | Same as `test:exprt` | **No** | not measured |
+
+### One feature at a time
+
+| Script | Test files it runs | Safe on live? | Time |
+|--------|--------------------|---------------|------|
+| `npm run test:exprt:autofill` (`:headed`) | `exprt-al-autofill` (1 test: the employer AL application) | **No**: creates 1 application; submits it only if `SUBMIT_APPLICATION=true` | not measured |
+| `npm run test:exprt:admin` (`:headed`) | `exprt-admin-approval` (1 test: every officer stage, Promote Proforma, payment) | **No**: approves and pays for 1 application (only advances stages if `ADMIN_ACCEPT_REVIEW=true`); demo only | not measured |
+| `npm run test:exprt:evdr` (`:headed`) | `exprt-evdr-submission` (1 test: employer and officer eVDR submission) | **No**: submits 1 worker through eVDR; demo only | not measured |
+
+### Other scripts
+
+| Script | What it does | Safe on live? | Time |
+|--------|--------------|---------------|------|
+| `npm run test:exprt:list` | Lists every test without running it | **Yes** | a few seconds |
+| `npm run test:exprt:ui` | Opens Playwright's interactive UI runner | Depends on what you run | — |
+| `npm run report:exprt` | Opens the interactive report of the last run | **Yes** | instant |
+
+**What each feature script needs first:** `admin` needs a Submitted application (run `test:exprt:autofill` with `SUBMIT_APPLICATION=true`, or set `APPLICATION_ID` and `APPLICATION_REF_NO`), and `evdr` needs an application that is approved **and** paid (run `test:exprt:admin` with `ADMIN_ACCEPT_REVIEW=true`). `npm run test:exprt` runs them in that order. See [How the tests hand off](#how-the-tests-hand-off).
+
+The full list of commands, with what each one checks, is under [Useful Commands](#useful-commands).
 
 ---
 
-## Step 1 — Install Node.js
+## Quick Start
 
-1. Go to https://nodejs.org and download the **LTS** version
-2. Run the installer — keep all default settings, make sure **"Add to PATH"** is ticked
-3. Close and reopen your terminal
-4. Verify:
-   ```
-   node --version
-   npm --version
-   ```
-   If PowerShell blocks script execution, run:
-   ```
-   Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
-   ```
+**1. Install Node.js (LTS).** Download it from https://nodejs.org, keep the default settings, and make sure "Add to PATH" is ticked. Then close and reopen your terminal and check:
 
----
+```
+node --version
+npm --version
+```
 
-## Step 2 — Install Dependencies
+If `npm` is not recognized, run this in PowerShell and try again:
 
-From the project root:
+```
+Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
+```
+
+**2. Install the dependencies**, from the project root:
 
 ```
 npm install
 npx playwright install chromium
 ```
 
+**3. Create your `.env`.** Copy `env.example` to `.env` and fill in the values (see [Configuration](#configuration)). Point `PDF_UPLOAD_PATH` at a folder that has every [upload file](#upload-files).
+
+**4. Run the employer application:**
+
+```
+npm run test:exprt:autofill
+```
+
+To watch it in a real browser window, run `npm run test:exprt:autofill:headed`. With the default `SUBMIT_APPLICATION=false` it fills in the whole application but does not submit it.
+
 ---
 
-## Step 3 — Configure `.env`
+## Configuration
 
-Copy `env.example` to `.env` (if you don't already have one) and fill in your values. The `.env` file is organized into these sections — see the file itself for the full list of options with inline comments:
+The tests read these variables from `.env`. `env.example` has every one of them with a comment.
 
-| Section | Purpose |
+### Login
+
+| Variable | Purpose |
 |---|---|
-| Gmail / OTP | `GMAIL_ADDRESS`, `DECOY_OTP`, `DECOY_OTP_CODE`, `USE_2FA` |
-| SSO / Company / Module | `SSO_URL`, `COMPANY_NAME`, `MODULE_NAME`, `ADMIN_EMAIL`, `MODULE_NAME_ADMIN` |
-| AL application shape | `AL_APPLICATION_TYPE`, `AL_PASS_TYPE`, `AL_EXPAT_TYPE`, `EXPAT_COUNT` |
-| Uploads / candidates | `PDF_UPLOAD_PATH`, `ADD_LOCAL_CANDIDATES`, `CANDIDATE_COUNT` |
-| Final submit gate | `SUBMIT_APPLICATION` |
-| Admin test targeting | `APPLICATION_ID`, `APPLICATION_REF_NO` |
-| QA Tools API | `QA_TOOLS_BASE_URL`, `QA_TOOLS_USERNAME`, `QA_TOOLS_PASSWORD` |
-| Admin approval decisions | `ADMIN_RECOMMENDATION`, `ADMIN_ACCEPT_REVIEW`, `SITE_INSPECTION_REQUIRED`, `DSS_REVIEW`, `STATE_SECRETARY_DECISION`, `JKLE_AGENCY_CONFIRM` |
-| Payment | `USE_EWALLET_CREDITS` |
-| eVDR | `MODULE_NAME_EVDR`, `APPLICATION_ID_EVDR` |
+| `SSO_URL` | The SSO login page of the environment to test, for example `https://demo.sarawakforeignworkers.com/sso/login/`. If empty, the code falls back to `https://demo.aliance.club/sso/login/`. |
+| `GMAIL_ADDRESS` | The registered employer account's email. The tests type it on the login page. Required. |
+| `DECOY_OTP` | `true` types the fixed `DECOY_OTP_CODE` instead of reading the OTP from Gmail. Use `true` on demo and dev. `false` needs the [Gmail setup](#appendix--real-otp-from-gmail-optional). |
+| `DECOY_OTP_CODE` | The fixed 6-digit OTP the environment accepts (default `122222`). |
+| `USE_2FA` | `true` only if the login page needs a click on "Login Via 2FA Code" before the OTP boxes appear (default `false`). |
+| `SLOW_NETWORK` | Multiplies every wait and the test time limit, for example `1.5` or `2` on a slow connection (default `1`). |
+| `COMPANY_NAME` | The company to pick after login. |
+| `MODULE_NAME` | The module tile the employer opens (default `EXPRT`). |
+| `MODULE_NAME_ADMIN` | The tile officers open after login (`Genesis`, the gateway into the SANSOLS admin area). |
+| `MODULE_NAME_EVDR` | The eVDR module tile on the employer dashboard (default `eVDR`). |
+| `ADMIN_EMAIL` | Fallback officer email. The tests find the real officer through the QA Tools API, so this is rarely used. |
 
-A few of these are worth calling out specifically:
+### Employer application (`exprt-al-autofill`)
 
-- **`DECOY_OTP=true`** — skips real Gmail polling and always types `DECOY_OTP_CODE` (`122222` by default). This is what you want for demo/dev environments where OTP is fixed. Set to `false` only if you need to fetch a real OTP from Gmail (see Step 4).
-- **`SUBMIT_APPLICATION`** — gates the final "Submit" button on the Employer's Declaration page. The declaration is legally binding, so this is intentionally explicit rather than defaulted to always-on.
-- **`ADMIN_ACCEPT_REVIEW`** — gates every "ACCEPT"/"SUBMIT"/"REVIEW" click across the whole admin approval chain. Leave `false` to just exercise the review UI (fill fields, click Save) without actually advancing any application through the real workflow.
-- **`APPLICATION_ID` / `APPLICATION_REF_NO`** — set both to run `admin-approve-application.test.js` *or* `evdr-worker-submission.test.js` against a *specific* existing application, without needing a fresh employer-side run first. Leave both empty to fall back to whatever `al-autofill-form.test.js` last submitted (see [How the tests hand off](#how-the-tests-hand-off) below).
-- **`APPLICATION_ID_EVDR`** — a completely separate ID space from `APPLICATION_ID` (that one's the AL application's UUID; this is the short numeric id from the eVDR record's own URL, e.g. `.../licence_expat/?id=1481`). Only used to look up the eVDR-stage officer via the QA API — the eVDR UI itself is still searched by `APPLICATION_REF_NO`. Leave empty to fall back to whatever `evdr-worker-submission.test.js` captured earlier in the same run, or its own saved state file.
-
----
-
-## Step 4 — Gmail API Setup (Only If `DECOY_OTP=false`)
-
-Skip this entirely if you're running against a demo/dev environment with `DECOY_OTP=true`.
-
-### 4a. Create a Google Cloud Project
-
-1. Go to https://console.cloud.google.com and sign in with the Gmail account used to log into the SSO portal
-2. Close/ignore any "Start Free Trial" popup
-3. Project dropdown → **New Project** → name it anything → **Create**
-
-### 4b. Enable the Gmail API
-
-**APIs & Services → Library** → search **Gmail API** → **Enable**
-
-### 4c. Configure the OAuth Consent Screen
-
-1. **APIs & Services → OAuth consent screen** → **External** → **Create**
-2. Fill in app name / support email / developer email → **Save and Continue** through all steps
-3. **Test users** → **Add Users** → add your Gmail address → **Save**
-
-### 4d. Create OAuth Credentials
-
-1. **APIs & Services → Credentials** → **+ Create Credentials → OAuth 2.0 Client ID**
-2. Application type: **Desktop app** → **Create** → **Download JSON**
-3. Rename the downloaded file to exactly `credentials.json` and place it in the project root
-
-### 4e. Authorize (One-Time)
-
-```
-node gmail-auth.js
-```
-
-Open the printed URL, sign in, click through any "unverified app" warning (it's your own app), **Allow**, then paste the code back into the terminal. You should see `✅ token.json saved!`.
-
-Verify it works:
-```
-node debug-gmail.js
-```
-
----
-
-## Running the Tests
-
-The suite is split into three Playwright **projects** so each leg can run standalone or chained:
-
-| Command | What it runs |
+| Variable | Purpose |
 |---|---|
-| `npm test` | Employer autofill → admin approval + payment → eVDR submission, in that order, end to end |
-| `npm run test:headed` | Same as above, with a visible browser |
-| `npm run test:autofill-al` | **Only** the employer-side AL application flow |
-| `npm run test:autofill-al:headed` | Same, headed |
-| `npm run test:admin-approve` | **Only** the admin approval chain + payment (see [hand-off](#how-the-tests-hand-off) below) |
-| `npm run test:admin-approve:headed` | Same, headed |
-| `npm run test:evdr` | **Only** the eVDR worker submission (employer + admin side) |
-| `npm run test:evdr:headed` | Same, headed |
-| `npm run test:list` | List all discovered tests without running them |
-| `npm run test:ui` | Open Playwright's interactive UI runner |
-| `npm run report` | Open the last HTML report |
+| `AL_APPLICATION_TYPE` | `new` (default) or `renew`. A renewal always uses Employment Pass and fills the Employment Pass History page. |
+| `AL_PASS_TYPE` | `ep` (default, Employment Pass) or `pvp` (Professional Visit Pass). |
+| `AL_EXPAT_TYPE` | Category of the **first** worker: `specialist` (default, Specialist / Shareholding), `crossposting` or `others`. |
+| `AL_EXPAT_TYPE_ADDITIONAL` | Category for every worker after the first. Empty picks Cross-Posting or Others at random. |
+| `EXPAT_COUNT` | How many expatriate workers to add (default `1`). Each one adds about 3 minutes to the time limit. |
+| `PDF_UPLOAD_PATH` | Path of `radio-ad.pdf`. **Every other upload file is read from the same folder**, see [Upload files](#upload-files). |
+| `ADD_LOCAL_CANDIDATES`, `CANDIDATE_COUNT` | Add Local Understudy Candidates for the first worker (default `false`, `1`). |
+| `SUBMIT_APPLICATION` | `true` clicks the final Submit on the Employer's Declaration. The declaration is legally binding, so the default is `false`. |
 
-None of the three projects trigger each other — they're isolated Playwright projects (`playwright.config.js`), not linked via `dependencies`. Sequencing for the combined `npm test` run is done by chaining the three project-scoped commands in `package.json`, not by Playwright's project-dependency feature.
+### Officer approval and payment (`exprt-admin-approval`)
 
-### How the tests hand off
+| Variable | Purpose |
+|---|---|
+| `QA_TOOLS_BASE_URL` | The QA Tools API (default `https://api-demo.e-vdr.com`). It names the officer REQUIRED at each stage and skips the proforma period. Demo only. |
+| `QA_TOOLS_USERNAME`, `QA_TOOLS_PASSWORD` | QA Tools login. Ask the QA team. **Put the password in double quotes** (`QA_TOOLS_PASSWORD="#..."`): without quotes, a value starting with `#` is read as a comment and comes through empty. |
+| `APPLICATION_ID`, `APPLICATION_REF_NO` | Run the admin or eVDR test against a specific application: the UUID from `?id=` in the address and the short "No. XXXXXX" reference. Set both or neither. Empty uses the last application from `.test-state/`. |
+| `ADMIN_ACCEPT_REVIEW` | `true` clicks ACCEPT / SUBMIT / REVIEW at every stage, which moves the application to the next officer. `false` only fills in and saves each stage. The code treats anything other than `true` as `false`; `env.example` sets it to `true`. |
+| `ADMIN_RECOMMENDATION` | Decision per worker at the JIMS-style stages: `recommend` (default), `not_recommend` or `random`. |
+| `SITE_INSPECTION_REQUIRED` | JKLE stage: `false` (default) unticks Site Inspection Required, which shows the Recommend control. |
+| `DSS_REVIEW` | ILMU Director stage: `optional` (default) or `mandatory`. `mandatory` adds the Deputy State Secretary stage. |
+| `STATE_SECRETARY_DECISION` | Last stage: `approve` (default), `reject` or `random`. |
+| `JKLE_AGENCY_CONFIRM` | Answer to "No Mandatory JKLE Agency Selected": `confirm` (default) or `cancel`. |
+| `USE_EWALLET_CREDITS` | Use eWallet credits for the payment when the balance is above RM 0.00 (default `false`). |
 
-`al-autofill-form.test.js` captures the new application's reference number and UUID **immediately after creation** (not just at final Submit, so a mid-form failure still leaves usable data) and writes them to `.test-state/last-application-id.json`. That file lives outside `test-results/` deliberately, since Playwright wipes its `outputDir` at the start of every run.
+### eVDR (`exprt-evdr-submission`)
 
-`admin-approve-application.test.js` and `evdr-worker-submission.test.js` both read that file automatically — unless you set `APPLICATION_ID` + `APPLICATION_REF_NO` in `.env`, in which case those take priority. This lets you re-run either downstream test against a specific application repeatedly without regenerating a new one every time.
+| Variable | Purpose |
+|---|---|
+| `APPLICATION_ID_EVDR` | The numeric eVDR record id from the Visa Form address (for example `.../licence_expat/?id=1481`). Only used to find the eVDR officer through the QA Tools API. Empty uses the id the test captured, or `.test-state/last-evdr-application-id.json`. |
 
-`evdr-worker-submission.test.js` additionally captures its own eVDR-record numeric id (distinct from the AL application's UUID) once it reaches the Visa Form page, saving it to `.test-state/last-evdr-application-id.json` — overridable via `APPLICATION_ID_EVDR`. Note that eVDR only shows applications that have already cleared the full admin approval chain **and** payment, so pointing `evdr-worker-submission.test.js` at a reference number that hasn't been through `admin-approve-application.test.js` yet will correctly fail with "No Applications Found".
+`.env` holds the test account and the QA Tools login, so never commit it. It is listed in `.gitignore`.
 
----
+### Upload files
 
-## What Each Test Covers
+The autofill test uploads these files. It takes them from the folder that `PDF_UPLOAD_PATH` points into:
 
-### `al-autofill-form.test.js` — Employer side
-
-- Login + OTP, company/module selection
-- Corporate Details (Pages 1 & 2)
-- Expatriate Workers — count controlled by `EXPAT_COUNT`; worker #1 uses `AL_EXPAT_TYPE`, while `AL_EXPAT_TYPE_ADDITIONAL` can assign a category to every later worker (blank keeps the Cross-Posting/Others randomization)
-  - HOR vs MASCO job-position randomization (falls back to MASCO if no HOR listing exists)
-  - Malaysian-nationality conditional fields (State + NRIC, with Date of Birth auto-derived from NRIC)
-  - Nationality-linked realistic names and home addresses (Indonesia/India/Philippines/etc.)
-  - Employment history, place-of-employment photo uploads (5 required views), qualification/marital-status/gender randomization
-- Local Understudy Candidates — only registered for the **first** expatriate worker regardless of `EXPAT_COUNT`, gated by `ADD_LOCAL_CANDIDATES` / `CANDIDATE_COUNT`
-- Additional Attachments (incl. Employee Transfer Letter for Cross-Posting expats)
-- Employer's Declaration + drawn e-signature
-- Final Submit — gated by `SUBMIT_APPLICATION`
-- Captures Application No. + ID right after creation, and again at Submit confirmation
-
-### `admin-approve-application.test.js` — Admin side
-
-For each stage, the QA Tools API (`/qa/approval/waiting/{id}`) is re-queried to find the officer currently `REQUIRED` to act, and the test logs in as that officer to complete the review. Stages walked, in order:
-
-1. **JIMS (`jims_officer_expat`)** — Recommend/Not Recommend + Remarks → Accept
-2. **JIMS HQ (`jims_hq_officer_expat`)** — same as above → Accept
-3. **ILMU Expat (`ilmu_officer_expat`)** — Remarks only (no Recommend control) → Submit
-4. **JKLE (`ilmu_officer`)** — Site Inspection Required checkbox (`SITE_INSPECTION_REQUIRED`) *must* be unchecked before Recommend/Not Recommend even renders; Remarks + Application Remarks → Submit (handles the "No Mandatory JKLE Agency Selected" popup via `JKLE_AGENCY_CONFIRM`)
-5. **ILMU Director (`ilmu_dir`)** — Recommend/Not Recommend + Remarks + DSS Review radio (`DSS_REVIEW`) → Review
-6. **DSS (`deputy_state_secretary_expat`)** — only appears as a stage at all when `DSS_REVIEW=mandatory` was set at stage 5; skipped automatically otherwise
-7. **State Secretary (`state_secretary`)** — Approve/Reject (`STATE_SECRETARY_DECISION`, separate from `ADMIN_RECOMMENDATION`) + Remarks → Submit (final stage)
-
-After State Secretary submits, the test:
-- Bypasses the (normally >1 hour) proforma waiting period via the QA API's `/qa/approval/promote_proforma/expat/{id}` shortcut
-- Logs back in as the **employer**, searches for the application by reference number, and clicks **Pay**
-- Handles the eWallet-credits choice if a balance is available (`USE_EWALLET_CREDITS`), or skips straight to payment if the balance is zero
-- Completes the **FWTA Payment Portal**: switches Business → Personal, ensures Full Payment is checked, selects the **FPX Simulator** bank, clicks Pay Now, confirms the payment details popup, and clicks through to **Payment Successful** → **Return to Application Page**
-
-Every stage runs in its own fresh browser context (each officer's login is independent — reusing one session across stages would leave you logged in as the previous officer).
-
-`ADMIN_ACCEPT_REVIEW=false` stops each stage after Save, without clicking Accept/Submit/Review — useful for verifying the review UI without actually advancing a real application through the workflow.
-
-### `evdr-worker-submission.test.js` — eVDR (employer + admin side)
-
-Final leg, run after the application has cleared the full admin approval chain and payment. Structured as a sequence of `test.step()` blocks (visible individually in the HTML report):
-
-**Employer side:**
-1. Logs in, opens the **eVDR** module tile, then force-navigates to the EXPAT-specific page (the module tile itself lands on the NRE menu, not the expat one)
-2. Searches by `APPLICATION_REF_NO`, and picks one worker at random from however many cards share that reference number (one AL application can register several expat workers, but eVDR handles them one at a time)
-3. **Person-in-Charge Details** — if not already filled for the chosen worker, opens the "Company Information" slider (pencil icon) and fills Name/Identity Number/Job Position/Phone/Email/Business start date + a random "Visa Job Name", then Saves
-4. **Visa Form** — captures the eVDR record's own numeric id from the URL (for the admin-side officer lookup later), then fills Entry Point (`LTA KUCHING`), Visa Branch (random, skipped entirely for Malaysian workers), Date of Entry (random, within the last year), passport/proof-of-entry uploads, a randomized BPP Reference Number, eVDR Approved Date (random, within the last year), and an approved-eVDR upload — skipped entirely if already filled on a prior run
-5. Clicks **ADD TO LIST** → **SUBMIT** → confirms the **Employer's Declaration & Undertaking** popup
-
-**Admin side:**
-6. Queries the QA Tools API for the eVDR record's officer, filtered specifically to role `jims_hq_officer_expat` (a separate lookup from the AL-application-UUID-based one in `admin-approve-application.test.js`)
-7. Logs in as that officer, navigates to `/sansols/admin/applications/?module=expat`, clicks the **EVDR** tab (distinct from the **EXPRT** tab used for the AL chain), searches by `APPLICATION_REF_NO` (not the eVDR numeric id — that's only for the officer lookup), picks a random matching card, and clicks **Submit**
-
----
-
-## Reports
-
-Every run produces, in `test-results/`:
-
-- `list` output in the terminal as it runs
-- an HTML report (`playwright-report/`, opened automatically only on failure — run `npm run report` any time to view it manually)
-- `results.json` — machine-readable results
-- **`QA-Report.pdf`** — a plain-language summary generated by the custom `reporters/pdf-summary-reporter.js`, intended for non-technical stakeholders (pass/fail status, env config used, per-phase breakdown)
+`radio-ad.pdf`, `face.jpeg`, `passport.jpg`, `certifcate.png` (spelled like this), `resume.pdf`, `site.jpg`, `transfer.png`, `letter.jpeg`, `IC.png`, `LHDN.png`, `chart.pdf`, and for renewals also `5U3G3R.pdf`, `payslip.jpg` and `incometax.jpg`.
 
 ---
 
@@ -216,54 +144,203 @@ Every run produces, in `test-results/`:
 ```
 playwright-exprt/
 ├── test-files/
-│   ├── al-autofill-form.test.js          ← employer-side AL application flow
-│   ├── admin-approve-application.test.js ← admin approval chain + payment
-│   └── evdr-worker-submission.test.js    ← eVDR: employer submission + admin approval
+│   ├── exprt-al-autofill.test.js        ← employer: fills in (and optionally submits) an AL application
+│   ├── exprt-admin-approval.test.js     ← officers: every approval stage, Promote Proforma, then the employer pays
+│   └── exprt-evdr-submission.test.js    ← eVDR: employer submits the worker, then the JIMS HQ officer submits it
 ├── helpers/
-│   ├── login-helpers.js                  ← SSO login/OTP, module selection, admin login flow
-│   └── qa-api-helpers.js                 ← QA Tools API: officer lookup, proforma bypass
+│   ├── login-helpers.js                 ← SSO login and OTP, company and module selection, officer login
+│   └── qa-api-helpers.js                ← QA Tools API: REQUIRED officer lookup, Promote Proforma
 ├── reporters/
-│   └── pdf-summary-reporter.js           ← QA-Report.pdf generator
-├── .test-state/
-│   ├── last-application-id.json          ← AL application hand-off (git-ignored)
-│   └── last-evdr-application-id.json     ← eVDR record hand-off (git-ignored)
-├── test-results/                         ← screenshots, traces, videos, reports (wiped every run)
-├── playwright.config.js                  ← projects, reporters, timeouts
-├── .env                                  ← your local config (git-ignored)
-├── env.example                           ← template
-├── gmail-auth.js                         ← one-time Gmail OAuth authorization
-├── debug-gmail.js                        ← Gmail inbox debug/verification script
-├── package.json
-└── package-lock.json
+│   └── pdf-summary-reporter.js          ← writes test-results/qa-report.html and QA-Report.pdf
+├── .test-state/                         ← application ids handed from one test to the next (not in git)
+├── test-results/                        ← screenshots, traces, videos and the PDF summary (wiped every run, not in git)
+├── playwright-report/                   ← interactive report for the last run
+├── playwright.config.js                 ← projects, time limit, reporters, trace and video settings
+├── gmail-auth.js, debug-gmail.js        ← optional Gmail OTP helpers (only for DECOY_OTP=false)
+├── env.example
+└── .env                                 ← your settings (not in git)
 ```
+
+The tests run as three Playwright projects: `autofill`, `admin` and `evdr`. They are **not** linked with `dependencies`, so `npm run test:exprt:admin` runs only the admin test. `npm run test:exprt` runs the three in business order by chaining three commands in `package.json` (`test:exprt:autofill && test:exprt:admin && test:exprt:evdr`); if one fails, the next does not start.
+
+---
+
+## Running in GitHub Actions
+
+Not set up yet. In CI each module runs only its read-only `test:<module>` command, and every EXPRT test changes data (it creates, approves and pays for an application), so there is nothing safe to schedule yet. A read-only EXPRT health check (log in, open every EXPRT page, view-only QA Tools lookup) would be the first thing to add.
+
+When there is one, the pipeline needs the same setup as HAVEN:
+
+| Item | Detail |
+|------|--------|
+| Node.js | 22 |
+| Install | `npm ci`, then `npx playwright install --with-deps chromium` |
+| Secrets | `SSO_URL`, `GMAIL_ADDRESS`, `DECOY_OTP_CODE`, `COMPANY_NAME`, and `QA_TOOLS_USERNAME` / `QA_TOOLS_PASSWORD` if the QA checks should run. Store them as repository secrets. |
+| `concurrency` | One group per test account: a second login on the same account ends the first session. |
+| Artifacts | Upload the reports with `if: always()`, name `exprt-reports-${{ github.run_number }}`, `retention-days: 30` (storage is shared with SANSOLS and HAVEN on the same repository). |
+
+---
+
+## What the Test Checks
+
+The tests don't have test case IDs or tags yet. Each file is one long test that runs the whole flow.
+
+### `exprt-al-autofill.test.js` (`npm run test:exprt:autofill`)
+
+| ID | Test | Tag | Expected result |
+|----|------|-----|-----------------|
+| — | Login, click module to open new tab, and start AL creation | — | The employer logs in, opens EXPRT, and fills in every step of the AL application. Each step saves, and the application is submitted when `SUBMIT_APPLICATION=true`. |
+
+What it fills in:
+- Login with the OTP, then company and module selection
+- Corporate Details (pages 1 and 2)
+- Expatriate Workers: `EXPAT_COUNT` of them. Worker 1 uses `AL_EXPAT_TYPE`, later workers use `AL_EXPAT_TYPE_ADDITIONAL` (empty picks Cross-Posting or Others at random)
+  - The job position comes from HOR or MASCO at random (MASCO if there is no HOR listing)
+  - Malaysian workers get State and NRIC; Date of Birth is filled from the NRIC
+  - Names and home addresses match the nationality (Indonesia, India, Philippines and so on)
+  - Employment history, 5 place-of-employment photos, and random qualification, marital status and gender
+- Renewals (`AL_APPLICATION_TYPE=renew`): Employment Pass is forced, the worker-type menu is skipped, and the Employment Pass History page and the extra renewal documents are filled in
+- Local Understudy Candidates: only for the **first** worker, when `ADD_LOCAL_CANDIDATES=true` (`CANDIDATE_COUNT` of them)
+- Additional Attachments (including the Employee Transfer Letter for Cross-Posting workers)
+- Employer's Declaration with a drawn e-signature
+- Final Submit, only when `SUBMIT_APPLICATION=true`
+
+The Application No. and ID are saved right after the application is created (so a failure later in the form still leaves usable data), and again at Submit.
+
+### `exprt-admin-approval.test.js` (`npm run test:exprt:admin`)
+
+| ID | Test | Tag | Expected result |
+|----|------|-----|-----------------|
+| — | Walk the application through the full officer approval chain | — | Every REQUIRED officer reviews and accepts their stage, Promote Proforma skips the waiting period, and the employer pays through the FWTA Payment Portal until "Payment Successful". |
+
+Before each stage the QA Tools API (`/qa/approval/waiting/{id}`) is asked which officer is REQUIRED, and the test logs in as that officer in a fresh browser. The stages, in order:
+
+1. **JIMS (`jims_officer_expat`)**: Recommend or Not Recommend and Remarks, then Accept
+2. **JIMS HQ (`jims_hq_officer_expat`)**: the same, then Accept
+3. **ILMU Expat (`ilmu_officer_expat`)**: Remarks only, then Submit
+4. **JKLE (`ilmu_officer`)**: Site Inspection Required must be unticked before Recommend appears (`SITE_INSPECTION_REQUIRED`); Remarks and Application Remarks, then Submit. The "No Mandatory JKLE Agency Selected" pop-up is answered with `JKLE_AGENCY_CONFIRM`.
+5. **ILMU Director (`ilmu_dir`)**: Recommend or Not Recommend, Remarks, and DSS Review (`DSS_REVIEW`), then Review
+6. **DSS (`deputy_state_secretary_expat`)**: only when `DSS_REVIEW=mandatory`
+7. **State Secretary (`state_secretary`)**: Approve or Reject (`STATE_SECRETARY_DECISION`) and Remarks, then Submit
+
+After the State Secretary:
+- The proforma waiting period (normally more than 1 hour) is skipped with the QA Tools API `/qa/approval/promote_proforma/expat/{id}`.
+- The employer logs back in, searches for the application and clicks **Pay**. eWallet credits are used if `USE_EWALLET_CREDITS=true` and there is a balance.
+- FWTA Payment Portal: Business is switched to Personal, Full Payment is ticked, bank **FPX Simulator**, Pay Now, the confirmation pop-up, then **Payment Successful** and **Return to Application Page**.
+
+With `ADMIN_ACCEPT_REVIEW=false` each stage stops after Save, so the review forms are filled in but the application does not move on.
+
+### `exprt-evdr-submission.test.js` (`npm run test:exprt:evdr`)
+
+| ID | Test | Tag | Expected result |
+|----|------|-----|-----------------|
+| — | Submit a worker through eVDR on both the employer and admin side | — | The employer adds the worker's Visa Form to the list and submits it with the declaration; the JIMS HQ officer then finds it on the EVDR tab and submits it. |
+
+Employer side:
+1. Logs in, opens the **eVDR** tile, then goes to the EXPAT page (the tile opens the NRE menu)
+2. Searches by `APPLICATION_REF_NO` and picks one worker at random from the cards with that reference
+3. **Person-in-Charge Details**: if they are empty, opens Company Information (pencil icon), fills in Name, Identity Number, Job Position, Phone, Email, business start date and a random Visa Job Name, and saves
+4. **Visa Form**: saves the eVDR record id from the address, then fills Entry Point (`LTA KUCHING`), Visa Branch (random; skipped for Malaysian workers), Date of Entry, the passport and proof-of-entry uploads, a random BPP Reference Number, the eVDR Approved Date and the approved-eVDR upload. Skipped if it was filled in on an earlier run.
+5. **ADD TO LIST**, **SUBMIT**, and confirms the Employer's Declaration & Undertaking pop-up
+
+Officer side:
+6. Asks the QA Tools API for the eVDR record's officer with role `jims_hq_officer_expat`
+7. Logs in as that officer, opens `/sansols/admin/applications/?module=expat`, clicks the **EVDR** tab (not EXPRT), searches by `APPLICATION_REF_NO`, picks a matching card and clicks **Submit**
+
+### How the tests hand off
+
+`exprt-al-autofill.test.js` writes the new application's reference number and UUID to `.test-state/last-application-id.json` as soon as the application is created. The file is outside `test-results/` on purpose, because Playwright empties `test-results/` at the start of every run.
+
+`exprt-admin-approval.test.js` and `exprt-evdr-submission.test.js` read that file, unless `APPLICATION_ID` and `APPLICATION_REF_NO` are set in `.env`, which take priority. That lets you re-run a later test against the same application without creating a new one.
+
+`exprt-evdr-submission.test.js` also saves the eVDR record's numeric id to `.test-state/last-evdr-application-id.json` (overridden by `APPLICATION_ID_EVDR`). eVDR only lists applications that are approved **and** paid, so pointing it at an application that hasn't been through `exprt-admin-approval.test.js` fails with "No Applications Found".
+
+### Known bugs
+
+None recorded yet. When a test finds one, mark it with `test.fail(true, 'Known bug: ...')` and list it here.
+
+### Findings to confirm with the developers
+
+None recorded yet.
+
+> **One run at a time:** the same account logging in elsewhere ends the older session. Don't run the tests in two places at once (for example the terminal and the editor's Testing panel, or a manual login in a browser).
+
+---
+
+## Useful Commands
+
+> **Every script name includes `exprt`** (`npm run test:exprt`, `npm run report:exprt` and so on). There is no plain `npm test`.
+
+| Command | What it does |
+|---|---|
+| `npm run test:exprt` | The whole flow in business order: employer application, then officer approval and payment, then eVDR. Stops at the first test that fails. Demo only. |
+| `npm run test:exprt:headed` | Same as `npm run test:exprt`, with a visible browser (the admin test opens one browser window per officer) |
+| `npm run test:exprt:autofill` | Runs `exprt-al-autofill.test.js` only: the employer AL application. Submits only with `SUBMIT_APPLICATION=true`. |
+| `npm run test:exprt:autofill:headed` | Same as above, with a visible browser |
+| `npm run test:exprt:admin` | Runs `exprt-admin-approval.test.js` only: every officer stage, Promote Proforma and the payment. Uses the last application from `.test-state/` or `APPLICATION_ID`. |
+| `npm run test:exprt:admin:headed` | Same as above, with a visible browser |
+| `npm run test:exprt:evdr` | Runs `exprt-evdr-submission.test.js` only: the eVDR submission on the employer and officer side. Needs an approved and paid application. |
+| `npm run test:exprt:evdr:headed` | Same as above, with a visible browser |
+| `npm run test:exprt:list` | Lists every test in `test-files/` without running them |
+| `npm run test:exprt:ui` | Opens Playwright's interactive UI runner |
+| `npm run report:exprt` | Opens the HTML report from the last run in your browser |
+
+Every `:headed` script is its base script plus `--headed`. The time limit is in `playwright.config.js` (10 minutes per test). The autofill test sets its own: 5 minutes plus 3 minutes per extra worker (`EXPAT_COUNT`), multiplied by `SLOW_NETWORK`.
+
+---
+
+## Test Reports
+
+Every run writes:
+
+| Output | Where | What it is |
+|---|---|---|
+| Terminal | — | `list` progress while the tests run |
+| Interactive report | `playwright-report/` | Playwright's HTML report. Opens by itself only when a test fails; open it any time with `npm run report:exprt`. |
+| JSON results | `test-results/results.json` | Machine-readable results |
+| QA summary | `test-results/qa-report.html` and `test-results/QA-Report.pdf` | Written by `reporters/pdf-summary-reporter.js`: pass or fail, the `.env` settings used, and a step-by-step breakdown. Only the autofill test sends the data for the breakdown, so the admin and eVDR tests show "No phase data captured". |
+
+Things to know:
+- `test-results/` is emptied at the start of every run, so the QA summary and the screenshots only show the **last** run. Copy them somewhere else to keep them.
+- `npm run test:exprt` is three runs in a row, so after it finishes only the eVDR run's reports are left.
+- The tests save their screenshots as files in `test-results/` (for example `test-results/application-submitted.png`). They are not attached to the reports.
+- Traces and videos are kept for failed tests only.
+
+The plan is to move EXPRT to the HAVEN report: one dark-mode HTML report per run in `reports/<command>/`, with a UAT table (Test Case ID, Test Case, Test Data, User Actions, Expected Results), embedded screenshots and history.
 
 ---
 
 ## Troubleshooting
 
 **`npm` is not recognized**
-Close and reopen your terminal after installing Node.js. If it still fails:
+Close and reopen your terminal after installing Node.js. If it still fails, run:
 ```
 Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
 ```
 
-**`credentials.json not found`**
-Only relevant if `DECOY_OTP=false`. Make sure the file is in the project root, named exactly `credentials.json`.
-
-**OTP email not found**
-Run `node debug-gmail.js` to confirm Gmail is being read correctly, and that you authorized it with the account that actually receives the OTP. Or just set `DECOY_OTP=true` if you're on a demo/dev environment.
+**An upload fails or a file is not found**
+Every upload file is read from the folder of `PDF_UPLOAD_PATH`. Check that the path is right and that the folder has every file in [Upload files](#upload-files).
 
 **Admin test fails with "No officer with status REQUIRED found"**
-Either the application hasn't been submitted yet, has already cleared every stage, or the `APPLICATION_ID`/`.test-state` reference points at a stale application. Run the employer test again to generate a fresh one, or double check `APPLICATION_ID` / `APPLICATION_REF_NO` in `.env`.
+The application hasn't been submitted, has already passed every stage, or `APPLICATION_ID` / `.test-state/` points at an old application. Run `npm run test:exprt:autofill` with `SUBMIT_APPLICATION=true` for a new one, or check `APPLICATION_ID` and `APPLICATION_REF_NO` in `.env`.
 
 **Admin test throws "Same officer detected again after ACCEPT"**
-This is intentional — it means the current officer's action did not actually hand the application off to the next stage (the QA API still reports the same officer/role as REQUIRED). The current officer needs to settle the application properly before it can progress.
+On purpose: the officer's action did not move the application to the next stage (the QA Tools API still names the same officer and role). That stage has to be settled before the application can go on.
 
-**Landed on `/sansols/admin/dashboard/` instead of `/sansols/admin/applications/`**
-Handled automatically — the test detects this specific URL and force-navigates to the corrected `/admin/applications/` path.
+**The officer lands on `/sansols/admin/dashboard/` instead of `/sansols/admin/applications/`**
+Handled: the test notices this address and goes to `/admin/applications/` itself.
 
-**eVDR test fails with "No Applications Found" / can't confirm the reference no. is visible**
-The reference number hasn't cleared the admin approval chain and payment yet. eVDR only ever shows applications that have already been fully approved and paid — run `admin-approve-application.test.js` (with `ADMIN_ACCEPT_REVIEW=true`) against that reference number first, or point `APPLICATION_REF_NO` at an application you've already confirmed reached that state.
+**eVDR test fails with "No Applications Found"**
+The application isn't approved and paid yet; eVDR only lists those. Run `npm run test:exprt:admin` with `ADMIN_ACCEPT_REVIEW=true` on it first, or set `APPLICATION_REF_NO` to one that is.
+
+**The page jumps back to the login in the middle of a test**
+The same account logged in somewhere else, which ends the older session. Stop any other run or manual login, then run again.
+
+**OTP email not found** (only with `DECOY_OTP=false`)
+Run `node debug-gmail.js` to check Gmail is read correctly, with the account that receives the OTP. On demo and dev, set `DECOY_OTP=true` instead.
+
+**`credentials.json not found`** (only with `DECOY_OTP=false`)
+Make sure the file is in the project root and named exactly `credentials.json`.
 
 **Error 403: access_denied during Gmail auth**
 Google Cloud Console → APIs & Services → OAuth consent screen → Test users → add your Gmail address.
@@ -272,6 +349,47 @@ Google Cloud Console → APIs & Services → OAuth consent screen → Test users
 
 ## Notes
 
-- `.env`, `credentials.json`, and `token.json` are all git-ignored — never commit them.
-- `.test-state/` is also git-ignored — it's local run state, not something to share or version.
-- Destructive/consequential actions (`SUBMIT_APPLICATION`, `ADMIN_ACCEPT_REVIEW`) default to safe values and require explicit opt-in.
+- `.env`, `credentials.json` and `token.json` are git-ignored. Never commit them.
+- `.test-state/` is git-ignored too: it is local run state.
+- The switches that commit real actions (`SUBMIT_APPLICATION`, `ADMIN_ACCEPT_REVIEW`) are only on when set to `true`.
+
+---
+
+## Appendix — Real OTP from Gmail (optional)
+
+With `DECOY_OTP=true` (demo and dev) the tests type the fixed `DECOY_OTP_CODE` and don't read Gmail. Only follow these steps if you need a real OTP (`DECOY_OTP=false`).
+
+### A1 — Create a Google Cloud project
+
+1. Go to https://console.cloud.google.com and sign in with the Gmail account used on the SSO portal
+2. Close any "Start Free Trial" pop-up
+3. Project dropdown → **New Project** → any name → **Create**
+
+### A2 — Enable the Gmail API
+
+**APIs & Services → Library** → search **Gmail API** → **Enable**
+
+### A3 — Configure the OAuth consent screen
+
+1. **APIs & Services → OAuth consent screen** → **External** → **Create**
+2. Fill in the app name, support email and developer email → **Save and Continue** through every step
+3. **Test users** → **Add Users** → add your Gmail address → **Save**
+
+### A4 — Create OAuth credentials
+
+1. **APIs & Services → Credentials** → **+ Create Credentials → OAuth 2.0 Client ID**
+2. Application type: **Desktop app** → **Create** → **Download JSON**
+3. Rename the file to exactly `credentials.json` and put it in the project root
+
+### A5 — Authorize (one time)
+
+```
+node gmail-auth.js
+```
+
+Open the printed URL, sign in, accept the "unverified app" warning (it is your own app), click **Allow**, and paste the code back into the terminal. You should see `token.json saved!`.
+
+Check it works:
+```
+node debug-gmail.js
+```
