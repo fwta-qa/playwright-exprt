@@ -16,8 +16,20 @@ const LICENCE_CARD = 'div.cursor-pointer[style*="box-shadow"]';
 const cardOf = (page, reference) => page.locator(CARD).filter({ has: page.getByText(reference, { exact: true }) });
 
 // Goes through the list pages (All) until the application's card is shown. Returns the card or null.
+// Opens an address. Seen on demo (2 Jan 2027): right after a menu click or a delete the page can still be
+// loading, and page.goto() then fails with "interrupted by another navigation". Let that load finish and go again.
+async function gotoSafely(page, url) {
+  try {
+    await page.goto(url);
+  } catch (error) {
+    if (!/interrupted by another navigation/i.test(error.message)) throw error;
+    await page.waitForLoadState('load').catch(() => {});
+    await page.goto(url);
+  }
+}
+
 async function findCard(page, listUrl, reference, maxPages = 10) {
-  await page.goto(listUrl);
+  await gotoSafely(page, listUrl);
   await page.waitForLoadState('networkidle').catch(() => {});
   await page.locator(CARD).first().waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
   for (let pageNo = 1; pageNo <= maxPages; pageNo++) {
@@ -59,4 +71,4 @@ async function deleteDraftApplication(page, listUrl, { reference, applicationId 
   });
 }
 
-module.exports = { CARD, LICENCE_CARD, cardOf, findCard, deleteDraftApplication };
+module.exports = { CARD, LICENCE_CARD, gotoSafely, cardOf, findCard, deleteDraftApplication };

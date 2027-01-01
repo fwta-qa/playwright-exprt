@@ -12,7 +12,7 @@ const { test, expect, devices } = require('@playwright/test');
 const { CONFIG } = require('../helpers/login-helpers');
 const { testCase, recordTestData, attachScreenshot } = require('../helpers/test-case');
 const { loginToExprt } = require('../helpers/exprt-auth');
-const { CARD, LICENCE_CARD, findCard, deleteDraftApplication } = require('../helpers/exprt-cleanup');
+const { CARD, LICENCE_CARD, findCard, deleteDraftApplication, gotoSafely } = require('../helpers/exprt-cleanup');
 const {
   referenceFromCard, statusFromCard, referenceFromForm, applicationIdFromUrl, referenceForId, licenceNumberFromCard, licenceStatusFromCard,
 } = require('../helpers/exprt-cards');
@@ -66,7 +66,7 @@ async function resultCount(page) {
 // The list API answer for the Applications Listing (id and application number of every application).
 async function loadApplicationsList(page) {
   const answer = page.waitForResponse(r => LIST_API.test(r.url()) && r.request().method() === 'GET', { timeout: 30000 });
-  await page.goto(listUrl);
+  await gotoSafely(page, listUrl);
   const json = await (await answer).json();
   await page.waitForLoadState('networkidle').catch(() => {});
   return json;

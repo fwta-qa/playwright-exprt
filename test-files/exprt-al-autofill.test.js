@@ -1,8 +1,9 @@
 const { test, expect } = require('@playwright/test');
+const { settle } = require('../helpers/exprt-settle');
 const path = require('path');
 import { CONFIG, fullLoginFlow, waitForUrlOrRefresh, scaledTimeout } from '../helpers/login-helpers';
 const { testCase, recordTestData, attachScreenshot } = require('../helpers/test-case');
-const { loginToExprt } = require('../helpers/exprt-auth');
+const { openExprt } = require('../helpers/exprt-auth');
 const { APPLICATION_SCENARIOS, describeApplication } = require('./data/exprt-scenarios');
 
 // ─── HELPERS ──────────────────────────────────────────────────────────────────
@@ -29,7 +30,7 @@ async function clickAddALButton(page, application) {
   console.log('✅ Clicked the + FAB button successfully.');
 
   // Short pause to let the popup menu animate in
-  await page.waitForTimeout(800);
+  await settle(page, { minMs: 400 }); // was a fixed 800 ms pause
 
   // ── Pick "New Application" or "Renew Application" from the popup ─────────
   // The scenario's application type decides which option to choose.
@@ -56,7 +57,7 @@ async function clickAddALButton(page, application) {
   // pass-selection modal, but only the EP option is available. The worker-type
   // menu is only shown for new applications.
   console.log('⏳ Waiting for "Choose your Pass" dialog to appear...');
-  await page.waitForTimeout(1000);
+  await settle(page, { minMs: 400 }); // was a fixed 1000 ms pause
 
   const passType = isRenew ? 'ep' : application.pass; // renew only supports EP
   const isPvp = passType === 'pvp';
@@ -81,14 +82,14 @@ async function clickAddALButton(page, application) {
 
   // Pause for 2 seconds as requested before clicking
   console.log('⏱️ Pausing for 2 seconds before clicking "Proceed"...');
-  await page.waitForTimeout(2000);
+  await settle(page, { minMs: 400 }); // was a fixed 2000 ms pause
 
   await proceedBtn.click({ force: true });
   console.log('✅ Clicked "Proceed" on the checklist popup!');
 
-  await page.waitForTimeout(1000);
+  await settle(page, { minMs: 400 }); // was a fixed 1000 ms pause
   await page.waitForLoadState('networkidle').catch(() => { });
-  await page.waitForTimeout(2000); // Wait for the transition to the main form page
+  await settle(page, { minMs: 400 }); // was a fixed 2000 ms pause // Wait for the transition to the main form page
 
   // ── Capture Application No. + ID right after creation ──────────────────
   // The application record (and its unique ID) exists the moment this form
@@ -108,7 +109,7 @@ async function clickAddALButton(page, application) {
  */
 async function captureApplicationIdentifiers(page) {
   try {
-    await page.waitForTimeout(1000);
+    await settle(page, { minMs: 400 }); // was a fixed 1000 ms pause
 
     // The reference number renders as "No. <CODE>" near the top-left of the
     // form header (see stepper header: "< Back  Add New Application  No. OMLOEJ").
@@ -289,7 +290,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
       console.log('⏭️ Clicking "Next" to navigate to Page 2 (Company Composition)...');
       await nextButton.click();
       await targetPage.waitForLoadState('networkidle');
-      await targetPage.waitForTimeout(2000);
+      await settle(targetPage, { minMs: 400 }); // was a fixed 2000 ms pause
     }
 
     // Step 2: Corporate Details (Page 2 - Company Composition) Validation
@@ -297,7 +298,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
     const page2Header = targetPage.locator('text=Company Composition')
       .or(targetPage.locator('text=Capital & Borrowings'));
     await page2Header.waitFor({ state: 'visible', timeout: 10000 }).catch(() => { });
-    await targetPage.waitForTimeout(1000);
+    await settle(targetPage, { minMs: 400 }); // was a fixed 1000 ms pause
 
     console.log('🔍 Validating required fields (*) for Corporate Details - Company Composition (Page 2)...');
 
@@ -321,7 +322,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
 
     // ── Handle "Confirm Document Upload" Popup ────────────────────────────────
     console.log('⏳ Waiting for "Confirm Document Upload" modal popup...');
-    await targetPage.waitForTimeout(1000); // allow modal animation
+    await settle(targetPage, { minMs: 400 }); // was a fixed 1000 ms pause // allow modal animation
 
     const confirmBtn = targetPage.locator('button').filter({ hasText: /^Confirm$/i })
       .or(targetPage.getByRole('button', { name: /^Confirm$/i }))
@@ -332,12 +333,12 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
       await confirmBtn.waitFor({ state: 'visible', timeout: 10000 });
       console.log('📋 "Confirm Document Upload" popup detected!');
       console.log('⏱️ Pausing for 2 seconds before clicking "Confirm"...');
-      await targetPage.waitForTimeout(2000);
+      await settle(targetPage, { minMs: 400 }); // was a fixed 2000 ms pause
 
       await confirmBtn.click({ force: true });
       console.log('✅ Clicked "Confirm" on Document Upload popup!');
       await targetPage.waitForLoadState('networkidle').catch(() => { });
-      await targetPage.waitForTimeout(2500); // Wait for transition to Expatriate Details
+      await settle(targetPage, { minMs: 400 }); // was a fixed 2500 ms pause // Wait for transition to Expatriate Details
     } catch (e) {
       console.log(`⚠️ Confirm popup click issue: ${e.message}`);
     }
@@ -374,7 +375,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
       await addNewBtn.scrollIntoViewIfNeeded();
       await addNewBtn.click();
       console.log('✅ Clicked "+ Add New" button in Expatriate Details section!');
-      await targetPage.waitForTimeout(800);
+      await settle(targetPage, { minMs: 400 }); // was a fixed 800 ms pause
 
       let expatType = null;
       if (!isRenew) {
@@ -411,7 +412,10 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
         console.log(`📋 Renew application: no expatriate type selection for worker #${expatIndex + 1}. Opening modal directly.`);
       }
 
-      await targetPage.waitForTimeout(2000); // Give modal time to animate in after menu click
+      // Was a fixed 2 s pause for the modal to animate in. The dialogModal locator below also matches the
+      // "+ Add New" menu's paper, so first wait for a real dialog, then let its opening animation finish.
+      await targetPage.locator('[role="dialog"]').last().waitFor({ state: 'visible', timeout: scaledTimeout(10000) }).catch(() => { });
+      await settle(targetPage, { minMs: 400 });
 
       // ── Step 5: Fill "Add New Expatriate Details" Modal (Page 1 - Personal Details) ────
       console.log('📌 Waiting for "Add New Expatriate Details" modal to open...');
@@ -439,7 +443,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
 
         const fileChooserPromise = targetPage.waitForEvent('filechooser', { timeout: 8000 }).catch(() => null);
         await photoBox.click({ force: true });
-        await targetPage.waitForTimeout(800);
+        await settle(targetPage, { minMs: 400 }); // was a fixed 800 ms pause
 
         // Step 2: Wait for the "Passport Photo Upload Guideline" popup to appear
         const guidelinePopup = targetPage.locator('text=Passport Photo Upload Guideline').first();
@@ -472,7 +476,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
             }
           }
 
-          await targetPage.waitForTimeout(1000);
+          await settle(targetPage, { minMs: 400 }); // was a fixed 1000 ms pause
 
           // Step 4: Click "Confirm & Submit" to finalize the passport photo upload
           const confirmSubmitBtn = targetPage.getByRole('button', { name: /Confirm & Submit/i }).first()
@@ -480,7 +484,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
           await confirmSubmitBtn.waitFor({ state: 'visible', timeout: 8000 });
           await confirmSubmitBtn.click();
           console.log('  ✅ Clicked "Confirm & Submit" for Passport Photo!');
-          await targetPage.waitForTimeout(1000);
+          await settle(targetPage, { minMs: 400 }); // was a fixed 1000 ms pause
         } else {
           // Popup didn't open — try direct file input on the dialog as fallback
           console.log('  ⚠️ Guideline popup not detected, attempting direct file input...');
@@ -719,7 +723,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
         await natInput.click();
         await targetPage.waitForTimeout(300);
         await natInput.pressSequentially(targetCountry, { delay: 80 });
-        await targetPage.waitForTimeout(800);
+        await settle(targetPage, { minMs: 400 }); // was a fixed 800 ms pause
 
         const natOption = targetPage.locator('[role="option"]')
           .filter({ hasText: new RegExp(`^${targetCountry}$`, 'i') })
@@ -931,7 +935,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
           const activePCInput = targetPage.locator('input:focus, .Mui-focused input').first().or(postcodeInput);
           await activePCInput.fill('');
           await activePCInput.pressSequentially('94000', { delay: 100 });
-          await targetPage.waitForTimeout(800);
+          await settle(targetPage, { minMs: 400 }); // was a fixed 800 ms pause
 
           // 4. Select the matching option from the dropdown menu overlay
           const pcOption = targetPage.locator('[role="option"], .MuiAutocomplete-option, [role="listbox"] li')
@@ -942,7 +946,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
             console.log('  ➕ Selected Expatriate Postcode (Sarawak): "94000"');
 
             // District / Division / State are auto-filled after selection - log them
-            await targetPage.waitForTimeout(800);
+            await settle(targetPage, { minMs: 400 }); // was a fixed 800 ms pause
             for (const autoLabel of ['District', 'Division', 'State']) {
               const autoVal = await dialogModal
                 .locator('label, p, span, div')
@@ -1026,7 +1030,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
           await qualFileInput.setInputFiles(qualificationPath);
           console.log('  ✅ Proof of Qualification uploaded via setInputFiles!');
         }
-        await targetPage.waitForTimeout(800);
+        await settle(targetPage, { minMs: 400 }); // was a fixed 800 ms pause
       } catch (e) {
         console.log(`  ⚠️ Could not upload Proof of Qualification: ${e.message}`);
       }
@@ -1040,7 +1044,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
         await saveDraftBtn.click();
         console.log('💾 Clicked "Save as Draft" in the Expatriate modal.');
         // Give the draft-save request time to finish before moving on
-        await targetPage.waitForTimeout(2000);
+        await settle(targetPage, { minMs: 400 }); // was a fixed 2000 ms pause
 
         const nextBtn = dialogModal.getByRole('button', { name: /Next/i }).first()
           .or(dialogModal.locator('button:has-text("Next")').first());
@@ -1050,7 +1054,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
         // disabled while the draft was saving)
         await nextBtn.click();
         console.log('➡️ Clicked "Next" in the Expatriate modal.');
-        await targetPage.waitForTimeout(1500);
+        await settle(targetPage, { minMs: 400 }); // was a fixed 1500 ms pause
       } catch (e) {
         console.log(`⚠️ Could not save Page 1 / click Next: ${e.message}`);
       }
@@ -1238,7 +1242,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
           await nextBtn.scrollIntoViewIfNeeded();
           await nextBtn.click();
           console.log('➡️ Clicked "Next" after completing Employment Pass History for renew.');
-          await targetPage.waitForTimeout(1500);
+          await settle(targetPage, { minMs: 400 }); // was a fixed 1500 ms pause
         } catch (e) {
           console.log(`⚠️ Error on renew Employment Pass History page: ${e.message}`);
         }
@@ -1398,7 +1402,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
         // 9. State / Province (Left Empty explicitly)
         console.log('✓ Left State / Province field empty.');
 
-        await targetPage.waitForTimeout(1000);
+        await settle(targetPage, { minMs: 400 }); // was a fixed 1000 ms pause
         console.log('✨ First Experience form section completely filled!');
 
       } catch (e) {
@@ -1413,7 +1417,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
         await saveDraftBtn.scrollIntoViewIfNeeded();
         await saveDraftBtn.click();
         console.log('💾 Clicked "Save as Draft" on Page 2.');
-        await targetPage.waitForTimeout(2000);
+        await settle(targetPage, { minMs: 400 }); // was a fixed 2000 ms pause
 
         const nextBtn = dialogModal.getByRole('button', { name: /Next/i }).first()
           .or(dialogModal.locator('button:has-text("Next")').first());
@@ -1421,7 +1425,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
         await nextBtn.scrollIntoViewIfNeeded();
         await nextBtn.click();
         console.log('➡️ Clicked "Next" button.');
-        await targetPage.waitForTimeout(1500);
+        await settle(targetPage, { minMs: 400 }); // was a fixed 1500 ms pause
       } catch (e) {
         console.log(`⚠️ Could not save Page 2 / click Next: ${e.message}`);
       }
@@ -1453,6 +1457,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
 
         await jobFieldWrapper.waitFor({ state: 'visible', timeout: 6000 });
         await jobFieldWrapper.scrollIntoViewIfNeeded();
+        const dialogsBeforeJobPopup = await targetPage.locator('[role="dialog"]').count();
 
         // Attempt to open the pop-up by trying different interaction targets sequentially
         try {
@@ -1469,7 +1474,11 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
         }
 
         console.log('🔘 Triggered Job Position field selection.');
-        await targetPage.waitForTimeout(1500); // Wait for the modal popup to fully open and render
+        // Was a fixed 1.5 s pause. The job pop-up is a second dialog over the worker modal, and jobPopup below
+        // takes the last dialog, which is the worker modal until the pop-up exists: wait for the second one.
+        await expect.poll(() => targetPage.locator('[role="dialog"]').count(), { timeout: scaledTimeout(8000) })
+          .toBeGreaterThan(dialogsBeforeJobPopup).catch(() => { });
+        await settle(targetPage, { minMs: 400 });
 
         // 2. Target the newly opened selection dialog overlay layer
         const jobPopup = targetPage.locator('.MuiDialog-root, div[role="dialog"]').last();
@@ -1533,7 +1542,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
           console.log(`⌨️ Typed MASCO code: ${randomMasco}`);
 
           // Give the dynamic search network request / internal filter a moment to display results
-          await targetPage.waitForTimeout(1200);
+          await settle(targetPage, { minMs: 400 }); // was a fixed 1200 ms pause
 
           // Target the specific dynamic card/row element under "Results" that contains our code
           console.log('🔎 Searching for the matching result item...');
@@ -1601,7 +1610,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
         }
 
         // Allow the popup modal frame to dismiss completely and return focus to main Page 3 fields
-        await targetPage.waitForTimeout(1500);
+        await settle(targetPage, { minMs: 400 }); // was a fixed 1500 ms pause
 
         // ── 4. Autofill Remaining Page 3 Form Fields ──
         console.log('📝 Autofilling Employment Details fields...');
@@ -1692,7 +1701,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
         }
 
         console.log('✨ Page 3 Form variables completely populated!');
-        await targetPage.waitForTimeout(1000);
+        await settle(targetPage, { minMs: 400 }); // was a fixed 1000 ms pause
 
         try {
           console.log('🏢 Starting to fill Place of Employment section...');
@@ -1744,7 +1753,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
 
             // Crucial wait step: gives the UI framework structural layout thread time to generate 
             // thumbnail imagery previews before moving onto the next box on the right
-            await targetPage.waitForTimeout(1200);
+            await settle(targetPage, { minMs: 400 }); // was a fixed 1200 ms pause
             console.log(`✓ Successfully updated view index: ${currentView}`);
           }
           console.log('✓ All 5 distinct workflow views updated sequentially!');
@@ -1786,7 +1795,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
             await postcodeField.press('Control+A');
             await postcodeField.press('Backspace');
             await postcodeField.pressSequentially('93000', { delay: 150 });
-            await targetPage.waitForTimeout(1000);
+            await settle(targetPage, { minMs: 400 }); // was a fixed 1000 ms pause
 
             const postcodeOption = targetPage.locator('[role="option"], .MuiAutocomplete-option, .MuiMenuItem-root')
               .filter({ hasText: /93000/ })
@@ -1800,7 +1809,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
               console.log('✓ Postcode submitted via enter sequence.');
             }
 
-            await targetPage.waitForTimeout(2000);
+            await settle(targetPage, { minMs: 400 }); // was a fixed 2000 ms pause
             console.log('✨ Autofill values for District, Division, and State updated.');
           }
 
@@ -1817,7 +1826,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
           await saveDraftBtn.click();
           console.log('💾 Clicked "Save as Draft" in the Expatriate modal.');
           // Give the draft-save request time to finish before moving on
-          await targetPage.waitForTimeout(2000);
+          await settle(targetPage, { minMs: 400 }); // was a fixed 2000 ms pause
 
           const nextBtn = dialogModal.getByRole('button', { name: /Next/i }).first()
             .or(dialogModal.locator('button:has-text("Next")').first());
@@ -1827,7 +1836,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
           // disabled while the draft was saving)
           await nextBtn.click();
           console.log('➡️ Clicked "Next" in the Expatriate modal.');
-          await targetPage.waitForTimeout(1500);
+          await settle(targetPage, { minMs: 400 }); // was a fixed 1500 ms pause
         } catch (e) {
           console.log(`⚠️ Could not save Page 3 / click Next: ${e.message}`);
         }
@@ -1875,7 +1884,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
           await fileInput.setInputFiles(fileItem.filePath);
 
           // Small padding to let the UI finish file rendering/processing pipelines
-          await targetPage.waitForTimeout(1200);
+          await settle(targetPage, { minMs: 400 }); // was a fixed 1200 ms pause
 
           console.log(`  └─ Successfully uploaded [${path.basename(fileItem.filePath)}]`);
         }
@@ -1911,7 +1920,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
 
             await fileInput.waitFor({ state: 'attached', timeout: 10000 });
             await fileInput.setInputFiles(fileItem.filePath);
-            await targetPage.waitForTimeout(1200);
+            await settle(targetPage, { minMs: 400 }); // was a fixed 1200 ms pause
             console.log(`  └─ Successfully uploaded renew document [${path.basename(fileItem.filePath)}]`);
           }
         }
@@ -1931,7 +1940,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
 
             await transferFileInput.waitFor({ state: 'attached', timeout: 10000 });
             await transferFileInput.setInputFiles(transferLetterPath);
-            await targetPage.waitForTimeout(1200);
+            await settle(targetPage, { minMs: 400 }); // was a fixed 1200 ms pause
             console.log('  └─ Successfully uploaded [transfer.png]');
           } catch (e) {
             console.log(`  ⚠️ Failed to upload Employee Transfer Letter: ${e.message}`);
@@ -1961,7 +1970,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
         ]);
         console.log('💾 Draft saved successfully.');
 
-        await targetPage.waitForTimeout(2000);
+        await settle(targetPage, { minMs: 400 }); // was a fixed 2000 ms pause
 
         console.log('➡️ Locating Next button...');
         const nextBtn = dialogModal.getByRole('button', { name: /^Next$/i }).first()
@@ -1975,7 +1984,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
           await nextBtn.click({ timeout: 10000 });
         } catch (clickErr) {
           console.log(`⚠️ First attempt to click "Next" failed: ${clickErr.message}`);
-          await targetPage.waitForTimeout(1000);
+          await settle(targetPage, { minMs: 400 }); // was a fixed 1000 ms pause
           await nextBtn.click({ timeout: 10000 });
         }
 
@@ -2037,7 +2046,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
 
             const photoInput = targetPage.locator('input[type="file"]').last();
             await photoInput.setInputFiles(candidatePhotoPath);
-            await targetPage.waitForTimeout(1000);
+            await settle(targetPage, { minMs: 400 }); // was a fixed 1000 ms pause
 
             const randomNames = ['Ahmad Syazwan', 'Muhammad Ramli', 'Jaafar Ong', 'Iman Muhammad'];
             const chosenName = randomNames[Math.floor(Math.random() * randomNames.length)];
@@ -2055,7 +2064,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
             await nameField.fill(chosenName);
 
             // Small settle delay after Name fill before opening Gender menu.
-            await targetPage.waitForTimeout(800);
+            await settle(targetPage, { minMs: 400 }); // was a fixed 800 ms pause
 
             try {
               // Gender is a MUI Select — trigger is a <div role="button"/
@@ -2180,7 +2189,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
               console.log(`  ⚠️ Could not fill Take Over Date for Candidate #${i + 1}: ${e.message}`);
             }
 
-            await targetPage.waitForTimeout(1000);
+            await settle(targetPage, { minMs: 400 }); // was a fixed 1000 ms pause
             console.log(`  ✓ Candidate #${i + 1} completed.`);
           }
         }
@@ -2214,7 +2223,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
           await finalSaveBtn.scrollIntoViewIfNeeded();
           await finalSaveBtn.click({ timeout: 10000 });
 
-          await targetPage.waitForTimeout(4000);
+          await settle(targetPage, { minMs: 400 }); // was a fixed 4000 ms pause
           console.log('🎉 Form submission complete!');
           if (reportData.localUnderstudyCandidates.attempted) {
             reportData.localUnderstudyCandidates.status = 'completed';
@@ -2230,7 +2239,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
 
 
       console.log(`✅ Expatriate Worker #${expatIndex + 1} modal validation and autofill complete.\n`);
-      await targetPage.waitForTimeout(1000);
+      await settle(targetPage, { minMs: 400 }); // was a fixed 1000 ms pause
       workerRecord.status = 'completed';
       }); // end test.step: Expatriate Worker
     } catch (err) {
@@ -2254,7 +2263,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
       const attachmentHeader = targetPage.locator('text=Additional Attachment').first();
       await attachmentHeader.waitFor({ state: 'visible', timeout: 15000 });
       console.log('✅ Landed on "Additional Attachment" page.');
-      await targetPage.waitForTimeout(1000);
+      await settle(targetPage, { minMs: 400 }); // was a fixed 1000 ms pause
 
       // The file <input> lives inside each "Upload Here" button (hidden via
       // display:none), so setInputFiles() can target it directly without
@@ -2286,7 +2295,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
           console.log(`  ✅ "${item.label}" uploaded via setInputFiles!`);
           reportData.additionalAttachment.filesUploaded.push(item.label);
 
-          await targetPage.waitForTimeout(1000);
+          await settle(targetPage, { minMs: 400 }); // was a fixed 1000 ms pause
         } catch (e) {
           console.log(`  ⚠️ Could not upload "${item.label}": ${e.message}`);
         }
@@ -2335,7 +2344,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
       if (!signBtnReady) {
         console.warn('⚠️ "Click Here to Sign" button not visible yet — reloading and retrying once...');
         await targetPage.reload({ waitUntil: 'domcontentloaded' }).catch(() => { });
-        await targetPage.waitForTimeout(scaledTimeout(2000));
+        await settle(targetPage, { minMs: 400 }); // was a fixed 2000 ms pause
         await declarationHeader.waitFor({ state: 'visible', timeout: scaledTimeout(15000) }).catch(() => { });
         signBtnReady = await signBtn.waitFor({ state: 'visible', timeout: scaledTimeout(10000) })
           .then(() => true).catch(() => false);
@@ -2347,7 +2356,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
       await signBtn.scrollIntoViewIfNeeded();
       await signBtn.click({ timeout: scaledTimeout(8000) });
       console.log('✅ Clicked "Click Here to Sign" button.');
-      await targetPage.waitForTimeout(1500);
+      await settle(targetPage, { minMs: 400 }); // was a fixed 1500 ms pause
 
       // ── E-Signature modal: fill Full Name / IC/Passport No / Position, ──
       // ── draw a signature on the canvas, then click Confirm ──────────────
@@ -2413,7 +2422,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
         await confirmSignBtn.waitFor({ state: 'visible', timeout: 5000 });
         await confirmSignBtn.click({ timeout: 8000 });
         console.log('✅ Clicked "Confirm" on E-Signature modal.');
-        await targetPage.waitForTimeout(1500);
+        await settle(targetPage, { minMs: 400 }); // was a fixed 1500 ms pause
 
         await attachScreenshot(targetPage, 'e-signature-confirmed');
         reportData.employerDeclaration.signed = true;
@@ -2577,8 +2586,9 @@ test.describe('AL application (employer)', () => {
         expect(missing, `Missing upload files in ${CONFIG.uploadDir} (set UPLOAD_DIR in .env, or leave it empty for exprt-testfile/)`).toEqual([]);
       });
 
-      // Step 1: Log in, choose the company and open EXPRT (a new tab), as report steps.
-      const exprtPage = await loginToExprt(page);
+      // Step 1: Open EXPRT as the employer: with the session an earlier test logged in with when it still works,
+      // otherwise log in, choose the company and open EXPRT (a new tab), as report steps.
+      const exprtPage = await openExprt(page);
 
       // Step 2: Continue straight to waiting for the correct layout state
       console.log('⏳ Confirming EXPRT application page state...');
