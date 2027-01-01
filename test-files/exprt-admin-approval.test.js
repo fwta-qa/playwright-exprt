@@ -15,9 +15,10 @@
 //   file before this test could read it).
 
 const { test, expect } = require('@playwright/test');
+const { settle } = require('../helpers/exprt-settle');
 const fs = require('fs');
 const path = require('path');
-const { adminLoginFlow, fullLoginFlow, getLatestOpenPage, waitForUrlOrRefresh } = require('../helpers/login-helpers');
+const { adminLoginFlow, fullLoginFlow, getLatestOpenPage, waitForUrlOrRefresh, scaledTimeout } = require('../helpers/login-helpers');
 const { getApprovingOfficer, promoteProforma } = require('../helpers/qa-api-helpers');
 const { testCase, recordTestData, attachScreenshot } = require('../helpers/test-case');
 const { APPROVAL_SCENARIOS, describeApproval } = require('./data/exprt-scenarios');
@@ -194,7 +195,7 @@ async function loginAndOpenApplication(page, officerEmail, referenceNo) {
     await adminPage.goto(correctedUrl, { waitUntil: 'networkidle' }).catch((err) => {
       console.log(`⚠️ Direct navigation to corrected URL failed: ${err.message}`);
     });
-    await adminPage.waitForTimeout(1000);
+    await settle(adminPage, { minMs: 400 }); // was a fixed 1000 ms pause
   }
 
   // Fallback for any other unexpected landing page (not dashboard, not
@@ -242,7 +243,7 @@ async function loginAndOpenApplication(page, officerEmail, referenceNo) {
   await exprtTab.click();
   console.log('✅ Clicked "EXPRT" tab.');
   await adminPage.waitForLoadState('networkidle').catch(() => { });
-  await adminPage.waitForTimeout(1500);
+  await settle(adminPage, { minMs: 400 }); // was a fixed 1500 ms pause
 
   // Search the queue by the application's reference number.
   if (referenceNo) {
@@ -253,8 +254,9 @@ async function loginAndOpenApplication(page, officerEmail, referenceNo) {
     await searchInput.fill(referenceNo);
     await searchInput.press('Enter');
     console.log(`✅ Typed "${referenceNo}" into the search bar.`);
-    await adminPage.waitForLoadState('networkidle').catch(() => { });
-    await adminPage.waitForTimeout(1500);
+    // Was a fixed 1.5 s pause: wait for the search request (POST .../getAllExpat/index) and for the card itself.
+    await settle(adminPage, { minMs: 400 });
+    await adminPage.getByText(referenceNo).first().waitFor({ state: 'visible', timeout: scaledTimeout(15000) }).catch(() => { });
   }
 
   // Open the filtered application's detail view.
@@ -263,12 +265,12 @@ async function loginAndOpenApplication(page, officerEmail, referenceNo) {
   await appCard.waitFor({ state: 'visible', timeout: 10000 });
   await appCard.click();
   await adminPage.waitForLoadState('networkidle').catch(() => { });
-  await adminPage.waitForTimeout(1500);
+  await settle(adminPage, { minMs: 400 }); // was a fixed 1500 ms pause
 
   const employeesTab = adminPage.locator('button, [role="tab"], a').filter({ hasText: /^EMPLOYEES$/i }).first();
   if (await employeesTab.isVisible().catch(() => false)) {
     await employeesTab.click().catch(() => { });
-    await adminPage.waitForTimeout(800);
+    await settle(adminPage, { minMs: 400 }); // was a fixed 800 ms pause
   }
 
   return adminPage;
@@ -560,7 +562,7 @@ async function reviewAllEmployees(adminPage, { skipRecommendation, isJkle, isIlm
         if (await saveBtn.isVisible().catch(() => false)) {
           await saveBtn.click();
           console.log('💾 Clicked "SAVE" for this employee.');
-          await adminPage.waitForTimeout(1500);
+          await settle(adminPage, { minMs: 400 }); // was a fixed 1500 ms pause
         } else {
           console.log('⚠️ "SAVE" button not found/visible — skipping.');
         }
@@ -573,7 +575,7 @@ async function reviewAllEmployees(adminPage, { skipRecommendation, isJkle, isIlm
         await nextBtn.waitFor({ state: 'visible', timeout: 8000 });
         await nextBtn.click();
         console.log('➡️ Clicked "Next" to move to the next employee.');
-        await adminPage.waitForTimeout(1000);
+        await settle(adminPage, { minMs: 400 }); // was a fixed 1000 ms pause
       }
     });
   }
@@ -621,7 +623,7 @@ async function clickFinalAction(adminPage, { buttonLabel, stageLabel, isJkle, ap
       console.log(`\n🚀 ADMIN_ACCEPT_REVIEW=true — clicking final "${label}" button for ${stageLabel}...`);
       await actionBtn.click();
       console.log(`✅ Clicked "${label}" for ${stageLabel}.`);
-      await adminPage.waitForTimeout(1000);
+      await settle(adminPage, { minMs: 400 }); // was a fixed 1000 ms pause
 
       // ── JKLE-only: "No Mandatory JKLE Agency Selected" confirmation ──────
       if (isJkle) {
@@ -639,7 +641,7 @@ async function clickFinalAction(adminPage, { buttonLabel, stageLabel, isJkle, ap
           await decisionBtn.waitFor({ state: 'visible', timeout: 5000 });
           await decisionBtn.click();
           console.log(`✅ Clicked "${decision}" on the JKLE agency popup.`);
-          await adminPage.waitForTimeout(1000);
+          await settle(adminPage, { minMs: 400 }); // was a fixed 1000 ms pause
 
           // "Cancel" backs out of the submission entirely — the stage did
           // NOT advance in that case, unlike "Confirm" which proceeds.
@@ -868,9 +870,9 @@ test.describe('Officer approval and payment', () => {
               await searchInput.fill(referenceNo);
               await searchInput.press('Enter');
               console.log(`✅ Searched for "${referenceNo}" on the employer side.`);
-
-              await exprtPage.waitForLoadState('networkidle').catch(() => { });
-              await exprtPage.waitForTimeout(1500);
+              // Was a fixed 1.5 s pause: wait for the card itself (the list may filter in the browser).
+              await exprtPage.getByText(referenceNo).first().waitFor({ state: 'visible', timeout: scaledTimeout(15000) }).catch(() => { });
+              await settle(exprtPage, { minMs: 400 });
               await attachScreenshot(exprtPage, 'admin-employer-search-result');
 
               // ── Click "PAY" on the approved application's card ──────────
@@ -890,7 +892,7 @@ test.describe('Officer approval and payment', () => {
               await exprtPage.getByText('Loading payment details...').first()
                 .waitFor({ state: 'hidden', timeout: 60000 })
                 .catch(() => console.log('⚠️ "Loading payment details..." was still shown after 60 s.'));
-              await exprtPage.waitForTimeout(1500);
+              await settle(exprtPage, { minMs: 400 }); // was a fixed 1500 ms pause
               await attachScreenshot(exprtPage, 'employer-payment-process');
 
               // ── Check Credit Balance to decide which payment path applies ──
@@ -920,7 +922,7 @@ test.describe('Officer approval and payment', () => {
                 if (useEwalletCredits && applyCreditsVisible) {
                   await applyCreditsBtn.click();
                   console.log('✅ Clicked "Apply eWallet Credits".');
-                  await exprtPage.waitForTimeout(1000);
+                  await settle(exprtPage, { minMs: 400 }); // was a fixed 1000 ms pause
                 } else if (useEwalletCredits && !applyCreditsVisible) {
                   console.log('⚠️ USE_EWALLET_CREDITS=true but "Apply eWallet Credits" button not found — continuing without it.');
                 } else {
@@ -951,7 +953,7 @@ test.describe('Officer approval and payment', () => {
               const popup = await popupPromise;
               const paymentPage = popup || exprtPage;
               await paymentPage.waitForLoadState('networkidle').catch(() => { });
-              await paymentPage.waitForTimeout(1500);
+              await settle(paymentPage, { minMs: 800 }); // was a fixed 1500 ms pause
               console.log(`📍 Payment portal page: ${paymentPage.url()}`);
               await attachScreenshot(paymentPage, 'employer-fwta-payment-portal');
 
@@ -963,7 +965,7 @@ test.describe('Officer approval and payment', () => {
               if (personalVisible) {
                 await personalTab.click();
                 console.log('✅ Switched transaction type to "Personal".');
-                await paymentPage.waitForTimeout(800);
+                await settle(paymentPage, { minMs: 800 }); // was a fixed 800 ms pause
               } else {
                 console.log('⚠️ "Personal" transaction tab not found/visible — skipping.');
               }
@@ -1014,7 +1016,7 @@ test.describe('Officer approval and payment', () => {
               }
               await payNowBtn.click();
               console.log('✅ Clicked "Pay Now".');
-              await paymentPage.waitForTimeout(1500);
+              await settle(paymentPage, { minMs: 800 }); // was a fixed 1500 ms pause
 
               // ── "Confirm Payment Details" popup -> click "PROCEED" ──────────
               const confirmPopup = paymentPage.locator('text=Confirm Payment Details').first();
@@ -1032,7 +1034,7 @@ test.describe('Officer approval and payment', () => {
               }
 
               await paymentPage.waitForLoadState('networkidle').catch(() => { });
-              await paymentPage.waitForTimeout(2000);
+              await settle(paymentPage, { minMs: 800 }); // was a fixed 2000 ms pause
               await attachScreenshot(paymentPage, 'employer-fpx-simulator');
 
               // ── Step 5: Click "Payment Successful" (FPX simulator page) ────
@@ -1046,7 +1048,7 @@ test.describe('Officer approval and payment', () => {
                 console.log('✅ Clicked "Payment Successful".');
                 outcome.paid = true;
                 await paymentPage.waitForLoadState('networkidle').catch(() => { });
-                await paymentPage.waitForTimeout(2000);
+                await settle(paymentPage, { minMs: 800 }); // was a fixed 2000 ms pause
                 await attachScreenshot(paymentPage, 'employer-payment-successful');
               } else {
                 console.log('⚠️ "Payment Successful" link not found/visible — could not confirm payment.');
@@ -1062,7 +1064,7 @@ test.describe('Officer approval and payment', () => {
                 await returnBtn.click();
                 console.log('✅ Clicked "Return to Application Page".');
                 await paymentPage.waitForLoadState('networkidle').catch(() => { });
-                await paymentPage.waitForTimeout(2000);
+                await settle(paymentPage, { minMs: 800 }); // was a fixed 2000 ms pause
               } else {
                 console.log('⚠️ "Return to Application Page" link not found/visible.');
                 return;

@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 require('dotenv').config({ path: path.resolve(__dirname, '..', '.env') });
 const { google } = require('googleapis');
+const { trackApi } = require('./exprt-settle');
 
 // ─── CONFIG ──────────────────────────────────────────────────────────────────
 function parseBoolean(value) {
@@ -173,22 +174,24 @@ async function findSendOtpButton(page) {
   throw new Error(`Send OTP button not found`);
 }
 
+// The OTP boxes on the SSO login page (one box, or six).
+const OTP_INPUTS = 'input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i], input[inputmode="numeric"], input[type="text"]';
+
 /**
  * Fill OTP code. Supports single input field or 6 individual textboxes.
  */
 async function fillOtpCode(page, otp) {
   console.log(`✍️ Filling OTP code: ${otp}`);
 
-  // Wait a moment for any DOM transitions/animations
-  await page.waitForTimeout(1000);
-
   // Determine the correct context (main frame or iframe)
   let targetContext = page;
-  let otpInputsLocator = 'input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i], input[inputmode="numeric"], input[type="text"]';
+  let otpInputsLocator = OTP_INPUTS;
+  const shown = (locator, timeout) => locator.first().waitFor({ state: 'visible', timeout }).then(() => true, () => false);
 
-  // Find which context has visible textboxes
+  // Wait for the OTP boxes to appear after Request OTP (isVisible() would not wait: it ignores its timeout).
   let inputs = page.locator(otpInputsLocator);
-  let isVisible = await inputs.first().isVisible({ timeout: 3000 }).catch(() => false);
+  // With USE_2FA the boxes only appear after "Login Via 2FA Code", so look only briefly before clicking it.
+  let isVisible = await shown(inputs, scaledTimeout(CONFIG.use2FA ? 3000 : 10000));
 
   if (!isVisible) {
     // Only attempt 2FA button click if explicitly enabled via USE_2FA=true in .env
@@ -201,22 +204,16 @@ async function fillOtpCode(page, otp) {
       if (twoFaButton) {
         console.log('👆 Opening 2FA login fields');
         await twoFaButton.click();
-        await page.waitForTimeout(2000);
         inputs = page.locator(otpInputsLocator);
-        isVisible = await inputs.first().isVisible({ timeout: 3000 }).catch(() => false);
+        isVisible = await shown(inputs, scaledTimeout(5000));
       }
-    } else {
-      console.log('ℹ️ USE_2FA=false — skipping 2FA button, waiting for OTP fields directly...');
-      await page.waitForTimeout(2000);
-      inputs = page.locator(otpInputsLocator);
-      isVisible = await inputs.first().isVisible({ timeout: 5000 }).catch(() => false);
     }
 
     if (!isVisible) {
       for (const frame of page.frames()) {
         if (frame === page.mainFrame()) continue;
         const frameInputs = frame.locator(otpInputsLocator);
-        if (await frameInputs.first().isVisible({ timeout: 500 }).catch(() => false)) {
+        if (await frameInputs.first().isVisible().catch(() => false)) {
           targetContext = frame;
           inputs = frameInputs;
           break;
@@ -261,37 +258,95 @@ async function findLoginButton(page) {
  * Login to the portal using email and OTP
  */
 async function loginAndNavigate(page) {
-  console.log(`\n📍 Opening: ${CONFIG.url}`);
+  await ssoLogin(page, CONFIG.email, '');
+}
+
+const SSO_LOGIN_PAGE = /\/sso\/login\/?(\?|#|$)/;
+const SSO_THROTTLED = /too many requests/i;
+const THROTTLE_RETRY_WAIT_MS = 65000;
+
+// Adds a note to the report when called inside a test (the helpers are also used outside tests).
+function note(type, description) {
+  try {
+    require('@playwright/test').test.info().annotations.push({ type, description });
+  } catch { /* not inside a test */ }
+}
+
+// One attempt: email, Request OTP, OTP, Login. Resolves 'ok' when the SSO leaves the login page,
+// 'throttled' on "Too many requests", 'bounced' when it is still on the login page after 20 s.
+async function ssoLoginOnce(page, email, label) {
+  console.log(`\n📍 ${label}Opening: ${CONFIG.url}`);
+  // networkidle: a click on Request OTP before the page has finished loading is sometimes ignored.
   await page.goto(CONFIG.url, { waitUntil: 'networkidle' });
 
-  console.log(`🔑 Logging in with email: ${CONFIG.email}`);
+  console.log(`🔑 ${label}Logging in with email: ${email}`);
   const emailField = await findEmailField(page);
-  await emailField.fill(CONFIG.email);
-  console.log('✅ Email entered');
+  await emailField.fill(email);
 
+  // Click Request OTP until the OTP boxes appear (seen on demo and in HAVEN: the first click is sometimes
+  // ignored). With USE_2FA the boxes only appear after another button, so fillOtpCode handles that case.
   const sendButton = await findSendOtpButton(page);
-  await sendButton.click();
-  console.log('✅ OTP request sent');
-
-  // Get OTP either from environment decoy or Gmail API
-  let otp;
-  if (CONFIG.decoyOtpEnabled) {
-    console.log(`ℹ️ Using Decoy OTP Code: ${CONFIG.decoyOtpCode}`);
-    otp = CONFIG.decoyOtpCode;
-  } else {
-    otp = await getOtpFromGmail();
+  const otpBoxes = page.locator(OTP_INPUTS).first();
+  for (let attempt = 1; ; attempt++) {
+    await sendButton.click();
+    if (CONFIG.use2FA) break;
+    const shown = await otpBoxes.waitFor({ state: 'visible', timeout: scaledTimeout(7000) }).then(() => true, () => false);
+    if (shown) break;
+    if (await page.getByText(SSO_THROTTLED).first().isVisible().catch(() => false)) return 'throttled';
+    if (attempt >= 3) throw new Error(`The OTP boxes did not appear for ${email} after clicking Request OTP 3 times`);
+    console.log(`⚠️ ${label}OTP boxes not shown; clicking Request OTP again (attempt ${attempt + 1} of 3)`);
+    note('Request OTP retried', `${email}: attempt ${attempt + 1}`);
   }
+  console.log(`✅ ${label}OTP request sent`);
 
-  // Fill the OTP code
+  const otp = CONFIG.decoyOtpEnabled ? CONFIG.decoyOtpCode : await getOtpFromGmail();
   await fillOtpCode(page, otp);
-  console.log(`✅ OTP entered`);
 
   const loginButton = await findLoginButton(page);
   await loginButton.click();
-  console.log('✅ Login submitted');
+  console.log(`✅ ${label}Login submitted`);
 
-  await page.waitForLoadState('networkidle').catch(() => { });
-  await page.waitForTimeout(2000);
+  const timeout = scaledTimeout(20000);
+  const result = await Promise.race([
+    page.waitForURL(url => !SSO_LOGIN_PAGE.test(new URL(url).pathname + new URL(url).search), { timeout }).then(() => 'ok', () => 'bounced'),
+    page.getByText(SSO_THROTTLED).first().waitFor({ state: 'visible', timeout }).then(() => 'throttled', () => 'bounced'),
+  ]);
+  if (result === 'ok') await page.waitForLoadState('networkidle', { timeout: scaledTimeout(15000) }).catch(() => { });
+  return result;
+}
+
+// Logs in through the SSO with the fixed or Gmail OTP and waits for the page after login
+// (the company list for an employer, the module tiles for an officer). Learned on HAVEN, same SSO:
+//  - after Login the SSO sometimes shows a fresh login page instead: log in again, up to 2 more times;
+//  - "Too many requests" (the SSO throttle): wait about a minute and log in once more.
+async function ssoLogin(page, email, label = '') {
+  let bounces = 0;
+  let throttles = 0;
+  for (;;) {
+    const result = await ssoLoginOnce(page, email, label);
+    if (result === 'ok') return;
+    if (result === 'bounced' && bounces < 2) {
+      bounces++;
+      console.log(`⚠️ ${label}Still on the SSO login page after Login; logging in again (retry ${bounces} of 2)`);
+      note('SSO login retried', `${email}: still on the login page after Login (retry ${bounces})`);
+      await page.waitForTimeout(3000);
+      continue;
+    }
+    if (result === 'throttled' && throttles < 1) {
+      throttles++;
+      console.log(`⚠️ ${label}SSO throttle ("Too many requests"); waiting ${THROTTLE_RETRY_WAIT_MS / 1000}s and logging in again`);
+      note('SSO throttle', `${email}: hit once; waited and logged in again`);
+      try {
+        const info = require('@playwright/test').test.info();
+        info.setTimeout(info.timeout + THROTTLE_RETRY_WAIT_MS);
+      } catch { /* not inside a test */ }
+      await page.waitForTimeout(THROTTLE_RETRY_WAIT_MS);
+      continue;
+    }
+    throw new Error(result === 'throttled'
+      ? `SSO throttle ("Too many requests") for ${email}, also after waiting ${THROTTLE_RETRY_WAIT_MS / 1000}s`
+      : `Login for ${email} stayed on the SSO login page (${page.url()}) after ${bounces + 1} attempts`);
+  }
 }
 
 /**
@@ -302,8 +357,8 @@ async function selectCompany(page, companyName) {
   const companyCard = page.locator(`text=${companyName}`).first();
   await companyCard.waitFor({ state: 'visible', timeout: 10000 });
   await companyCard.click();
-  await page.waitForLoadState('networkidle').catch(() => { });
-  await page.waitForTimeout(1000);
+  // The caller then waits for the module tile itself (selectModule waits until it is visible).
+  await page.waitForLoadState('networkidle', { timeout: scaledTimeout(15000) }).catch(() => { });
   console.log(`✅ Company "${companyName}" selected`);
 }
 
@@ -319,21 +374,33 @@ async function selectModule(page, moduleName) {
 
   await moduleBtn.waitFor({ state: 'visible', timeout: 15000 });
   await moduleBtn.scrollIntoViewIfNeeded();
-  await page.waitForTimeout(500);
 
-  // Click the module button and wait for navigation
-  const navigationPromise = page.waitForNavigation({ waitUntil: 'networkidle', timeout: 15000 }).catch(() => null);
+  // A module tile opens the module either in a NEW TAB (EXPRT, eVDR) or in the same tab. The old code only
+  // waited for the same tab to navigate, so for a new tab it always sat out its full 15 s timeout.
+  // Wait for whichever happens first, then for the module page to finish its SSO redirects.
+  const startUrl = page.url();
+  const newTab = page.context().waitForEvent('page', { timeout: scaledTimeout(30000) }).catch(() => null);
+  const sameTab = page.waitForURL(url => url.toString() !== startUrl, { timeout: scaledTimeout(30000) }).then(() => page, () => null);
   await moduleBtn.click();
-  await navigationPromise;
+  const modulePage = (await Promise.race([newTab, sameTab])) || page;
+  trackApi(modulePage);
+  await waitForModulePage(modulePage);
 
-  console.log(`✅ Module "${moduleName}" clicked`);
+  console.log(`✅ Module "${moduleName}" opened: ${modulePage.url()}`);
+  return modulePage;
+}
+
+// The module page has settled: past about:blank and the SSO hand-over, and its requests have finished.
+async function waitForModulePage(modulePage) {
+  await modulePage.waitForURL(url => /^https?:/.test(url.toString()) && !/\/sso\//.test(url.toString()), { timeout: scaledTimeout(30000) }).catch(() => { });
+  await modulePage.waitForLoadState('networkidle', { timeout: scaledTimeout(15000) }).catch(() => { });
 }
 
 /**
  * Return the most recent open page in the current context.
  */
-async function getLatestOpenPage(page, label) {
-  await page.waitForTimeout(1500);
+async function getLatestOpenPage(page, label, { settle = 1500 } = {}) {
+  if (settle) await page.waitForTimeout(settle);
   const openPages = page.context().pages().filter(currentPage => !currentPage.isClosed());
   const latestPage = openPages[openPages.length - 1] || page;
 
@@ -354,9 +421,7 @@ async function fullLoginFlow(page) {
     console.log('ℹ️ No company selected (COMPANY_NAME not configured)');
   }
 
-  await selectModule(page, CONFIG.moduleName);
-
-  return getLatestOpenPage(page, 'EMPLOYER');
+  return selectModule(page, CONFIG.moduleName);
 }
 
 /**
@@ -378,41 +443,8 @@ async function adminLoginFlow(page, adminEmail, options = {}) {
     throw new Error('❌ adminLoginFlow failed: No admin email was provided.');
   }
 
-  console.log(`\n📍 [ADMIN] Opening: ${CONFIG.url}`);
-  await page.goto(CONFIG.url, { waitUntil: 'networkidle' });
-
-  // 1. Force use the Admin email passed from the test script
-  console.log(`🔑 [ADMIN] Logging in with email: ${adminEmail}`);
-  const emailField = await findEmailField(page);
-  await emailField.fill(adminEmail);
-  console.log('✅ [ADMIN] Email entered');
-
-  const sendButton = await findSendOtpButton(page);
-  await sendButton.click();
-  console.log('✅ [ADMIN] OTP request sent');
-
-  // 2. Reuse your existing decoy/Gmail OTP logic
-  let otp;
-  if (CONFIG.decoyOtpEnabled) {
-    console.log(`ℹ️ [ADMIN] Using Decoy OTP Code: ${CONFIG.decoyOtpCode}`);
-    otp = CONFIG.decoyOtpCode;
-  } else {
-    otp = await getOtpFromGmail(); // Or your specialized admin OTP grabber if different
-  }
-
-  // 3. Fill OTP & Submit
-  await fillOtpCode(page, otp);
-  console.log(`✅ [ADMIN] OTP entered`);
-
-  const loginButton = await findLoginButton(page);
-  await loginButton.click();
-  console.log('✅ [ADMIN] Login submitted');
-
-  // 4. Admin profiles typically skip company selection entirely!
-  console.log('ℹ️ [ADMIN] Skipping company selection block.');
-
-  // Give the dashboard a moment to settle down and render its module tiles
-  await page.waitForTimeout(3000);
+  // Officers have no company to choose; selectModule waits for the module tile to render.
+  await ssoLogin(page, adminEmail, '[ADMIN] ');
 
   if (!shouldSelectModule) {
     console.log('ℹ️ [ADMIN] Skipping module auto-selection — staying on the post-login dashboard.');
@@ -421,9 +453,7 @@ async function adminLoginFlow(page, adminEmail, options = {}) {
 
   // 5. Select the Module
   console.log(`📦 [ADMIN] Selecting module: "${CONFIG.moduleNameAdminJS}"`);
-  await selectModule(page, CONFIG.moduleNameAdminJS);
-
-  return getLatestOpenPage(page, 'ADMIN');
+  return selectModule(page, CONFIG.moduleNameAdminJS);
 }
 
 /**

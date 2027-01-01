@@ -18,9 +18,10 @@
 // and admin side); the eVDR numeric id is only used for the QA API lookup.
 
 const { test, expect } = require('@playwright/test');
+const { settle } = require('../helpers/exprt-settle');
 const fs = require('fs');
 const path = require('path');
-const { loginAndNavigate, selectCompany, selectModule, getLatestOpenPage, adminLoginFlow, waitForUrlOrRefresh, CONFIG } = require('../helpers/login-helpers');
+const { loginAndNavigate, selectCompany, selectModule, adminLoginFlow, waitForUrlOrRefresh, scaledTimeout, CONFIG } = require('../helpers/login-helpers');
 const { getApprovingOfficer } = require('../helpers/qa-api-helpers');
 const { testCase, recordTestData, attachScreenshot } = require('../helpers/test-case');
 
@@ -140,15 +141,14 @@ test.describe('eVDR submission', () => {
       }
 
       const evdrModuleName = (process.env.MODULE_NAME_EVDR || 'eVDR').trim();
-      await selectModule(page, evdrModuleName);
-      evdrPage = await getLatestOpenPage(page, 'EVDR');
+      evdrPage = await selectModule(page, evdrModuleName);
 
       // The module tile lands on "/evdr/evdr_application/" (the NRE menu).
       // The expat side lives at a different, fixed path — go there directly.
       const EVDR_EXPAT_URL = 'https://demo.sarawakforeignworkers.com/evdr/evdr_application_expat/';
       if (!evdrPage.url().includes('evdr_application_expat')) {
         await evdrPage.goto(EVDR_EXPAT_URL, { waitUntil: 'networkidle' });
-        await evdrPage.waitForTimeout(1000);
+        await settle(evdrPage, { minMs: 400 }); // was a fixed 1000 ms pause
       }
       console.log(`📍 eVDR EXPAT page: ${evdrPage.url()}`);
       await attachScreenshot(evdrPage, 'evdr-landing');
@@ -161,8 +161,9 @@ test.describe('eVDR submission', () => {
       await searchInput.fill(referenceNo);
       await searchInput.press('Enter');
 
-      await evdrPage.waitForLoadState('networkidle').catch(() => { });
-      await evdrPage.waitForTimeout(1500);
+      // The list filters in the browser after Enter (no API call), so wait for the reference number itself.
+      await evdrPage.getByText(referenceNo).first().waitFor({ state: 'visible', timeout: scaledTimeout(15000) }).catch(() => { });
+      await settle(evdrPage, { minMs: 400 }); // was a fixed 1500 ms pause
       await attachScreenshot(evdrPage, 'evdr-search-result');
 
       const matchFound = await evdrPage.locator(`text=${referenceNo}`).first().waitFor({ state: 'visible', timeout: 8000 }).then(() => true, () => false).catch(() => false);
@@ -244,14 +245,14 @@ test.describe('eVDR submission', () => {
           await evdrPage.reload({ waitUntil: 'domcontentloaded' }).catch(() => { });
         }
         await evdrPage.waitForLoadState('networkidle').catch(() => { });
-        await evdrPage.waitForTimeout(2000);
+        await settle(evdrPage, { minMs: 400 }); // was a fixed 2000 ms pause
       }
       if (!cardClicked) {
         throw new Error(`Could not reopen worker ${chosenIndex + 1}'s card ("${referenceNo}") after 3 attempts.`);
       }
 
       await evdrPage.waitForLoadState('networkidle').catch(() => { });
-      await evdrPage.waitForTimeout(1500);
+      await settle(evdrPage, { minMs: 400 }); // was a fixed 1500 ms pause
       await attachScreenshot(evdrPage, 'evdr-employee-details-page');
 
       const visaFormBtn = evdrPage.getByRole('button', { name: /visa\s*form/i }).first()
@@ -266,7 +267,7 @@ test.describe('eVDR submission', () => {
       // anything, instead of a single short fixed delay.
       await evdrPage.locator('text=Visa Details').first().waitFor({ state: 'visible', timeout: 15000 }).catch(() => { });
       await evdrPage.locator('text=Personal Documents').first().waitFor({ state: 'visible', timeout: 15000 }).catch(() => { });
-      await evdrPage.waitForTimeout(1000);
+      await settle(evdrPage, { minMs: 400 }); // was a fixed 1000 ms pause
       await attachScreenshot(evdrPage, 'evdr-visa-form');
 
       // Capture the eVDR record's own numeric id from the URL, e.g.
@@ -333,7 +334,7 @@ test.describe('eVDR submission', () => {
       outcome.declarationConfirmed = true;
 
       await evdrPage.waitForLoadState('networkidle').catch(() => { });
-      await evdrPage.waitForTimeout(1500);
+      await settle(evdrPage, { minMs: 400 }); // was a fixed 1500 ms pause
       await attachScreenshot(evdrPage, 'evdr-submission-complete');
       console.log('🎉 Employer-side eVDR submission complete.');
     });
@@ -372,7 +373,7 @@ test.describe('eVDR submission', () => {
         await attachScreenshot(loggedInPage, 'evdr-admin-login');
 
         await loggedInPage.goto('https://demo.sarawakforeignworkers.com/sansols/admin/applications/?module=expat', { waitUntil: 'networkidle' });
-        await loggedInPage.waitForTimeout(1000);
+        await settle(loggedInPage, { minMs: 400 }); // was a fixed 1000 ms pause
 
         const evdrTab = loggedInPage.getByRole('button', { name: /^EVDR$/i }).first()
           .or(loggedInPage.locator('button:has-text("EVDR")').first());
@@ -380,7 +381,7 @@ test.describe('eVDR submission', () => {
         await evdrTab.click();
         console.log('✅ Clicked "EVDR" tab.');
         await loggedInPage.waitForLoadState('networkidle').catch(() => { });
-        await loggedInPage.waitForTimeout(1500);
+        await settle(loggedInPage, { minMs: 400 }); // was a fixed 1500 ms pause
         await attachScreenshot(loggedInPage, 'evdr-admin-tab');
 
         // Returns true only when Submit was clicked (it logs and returns early when no card matches).
@@ -417,7 +418,7 @@ async function fillPersonInChargeDetails(evdrPage, chosenCard) {
   console.log('✅ Opened Person-in-Charge Details (pencil icon).');
 
   await evdrPage.waitForLoadState('networkidle').catch(() => { });
-  await evdrPage.waitForTimeout(1500);
+  await settle(evdrPage, { minMs: 400 }); // was a fixed 1500 ms pause
   await attachScreenshot(evdrPage, 'evdr-company-information-form');
 
   const companyInfoVisible = await evdrPage.locator('text=Company Information').first().waitFor({ state: 'visible', timeout: 8000 }).then(() => true, () => false).catch(() => false);
@@ -458,7 +459,7 @@ async function fillPersonInChargeDetails(evdrPage, chosenCard) {
   await evdrPage.waitForLoadState('networkidle').catch(() => { });
   // Give the slider time to close and the list to re-render before the
   // caller clicks back into the card.
-  await evdrPage.waitForTimeout(2000);
+  await settle(evdrPage, { minMs: 400 }); // was a fixed 2000 ms pause
   await attachScreenshot(evdrPage, 'evdr-company-information-saved');
 }
 
@@ -577,7 +578,7 @@ async function uploadViaLabel(evdrPage, labelText, filePath) {
   if (chooser) {
     await chooser.setFiles(filePath);
     console.log(`  📎 ${labelText}: ${filePath}`);
-    await evdrPage.waitForTimeout(800);
+    await settle(evdrPage, { minMs: 400 }); // was a fixed 800 ms pause
     return;
   }
 
@@ -586,7 +587,7 @@ async function uploadViaLabel(evdrPage, labelText, filePath) {
   if (await fileInput.count().then((c) => c > 0).catch(() => false)) {
     await fileInput.setInputFiles(filePath);
     console.log(`  📎 ${labelText} (via hidden input fallback): ${filePath}`);
-    await evdrPage.waitForTimeout(800);
+    await settle(evdrPage, { minMs: 400 }); // was a fixed 800 ms pause
   } else {
     console.log(`  ⚠️ Could not upload "${labelText}" — no file chooser or hidden input found.`);
   }
@@ -599,7 +600,7 @@ async function clickIfVisible(page, locator, label, timeout = 8000) {
     await locator.click();
     console.log(`✅ Clicked "${label}".`);
     await page.waitForLoadState('networkidle').catch(() => { });
-    await page.waitForTimeout(1500);
+    await settle(page, { minMs: 400 }); // was a fixed 1500 ms pause
     return true;
   }
   console.log(`ℹ️ "${label}" not found/visible — likely already done on a previous run.`);
@@ -622,8 +623,10 @@ async function submitEvdrAsAdmin(loggedInPage, referenceNo) {
   if (await searchInput.waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false).catch(() => false)) {
     await searchInput.fill(referenceNo);
     await searchInput.press('Enter');
-    await loggedInPage.waitForLoadState('networkidle').catch(() => { });
-    await loggedInPage.waitForTimeout(1500);
+    // The list filters in the browser about 1.5 s after Enter, with no API call (seen on demo), so wait for
+    // the reference number itself to be listed instead of a fixed pause.
+    await loggedInPage.getByText(referenceNo).first().waitFor({ state: 'visible', timeout: scaledTimeout(15000) }).catch(() => { });
+    await settle(loggedInPage, { minMs: 400 });
   } else {
     console.log('⚠️ Search input not found on the EVDR tab — skipping search.');
   }
@@ -641,7 +644,7 @@ async function submitEvdrAsAdmin(loggedInPage, referenceNo) {
   console.log(`🎲 Picked result ${chosenIndex + 1}/${resultCount}.`);
   await resultCards.nth(chosenIndex).click();
   await loggedInPage.waitForLoadState('networkidle').catch(() => { });
-  await loggedInPage.waitForTimeout(1500);
+  await settle(loggedInPage, { minMs: 400 }); // was a fixed 1500 ms pause
   await attachScreenshot(loggedInPage, 'evdr-admin-application-detail');
 
   // Most fields here mirror the employer's own submission and are already
@@ -666,7 +669,7 @@ async function submitEvdrAsAdmin(loggedInPage, referenceNo) {
   console.log('✅ Submitted (admin side).');
 
   await loggedInPage.waitForLoadState('networkidle').catch(() => { });
-  await loggedInPage.waitForTimeout(1500);
+  await settle(loggedInPage, { minMs: 400 }); // was a fixed 1500 ms pause
   await attachScreenshot(loggedInPage, 'evdr-admin-submitted');
   console.log('🎉 Admin-side eVDR submission complete.');
   return true;

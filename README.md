@@ -16,11 +16,11 @@ Every script, the test files it runs, whether it is safe on the live site, and a
 
 | Script | Test files it runs | Safe on live? | Time |
 |--------|--------------------|---------------|------|
-| `npm run test:exprt` | `exprt-health-check`, `exprt-listing` (20 tests) | **Yes** | about 3.5 min |
-| `npm run test:exprt:headed` | Same as `test:exprt` | **Yes** | about 3.5 min |
-| `npm run test:exprt:smoke` | `exprt-health-check`, `exprt-listing`, then the `@smoke` test of `exprt-login-and-access`, `exprt-al-autofill` (TC-AL-001), `exprt-admin-approval` (TC-ADMIN-001) and `exprt-evdr-submission` (24 tests, one report) | **No**: submits 1 new EP application with 1 Specialist worker, approves and pays for it, submits the worker through eVDR; demo only | about 13 min |
-| `npm run test:exprt:smoke:headed` | Same as `test:exprt:smoke` | **No** | about 13 min |
-| `npm run test:exprt:end2end` | Every test of every file, every scenario in `test-files/data/exprt-scenarios.js` (one report). If a health check fails, the login, application, approval and eVDR tests don't run. | **No**: creates, submits, approves and pays for one application per scenario, submits its worker through eVDR; demo only | about 13 min today (one scenario per feature) |
+| `npm run test:exprt` | `exprt-health-check`, `exprt-listing` (20 tests) | **Yes** | about 3 min |
+| `npm run test:exprt:headed` | Same as `test:exprt` | **Yes** | about 3 min |
+| `npm run test:exprt:smoke` | `exprt-health-check`, `exprt-listing`, then the `@smoke` test of `exprt-al-autofill` (TC-AL-001), `exprt-admin-approval` (TC-ADMIN-001) and `exprt-evdr-submission` (23 tests, one report). The login test is left out, as in HAVEN: TC-CHECK-001 logs in the same way | **No**: submits 1 new EP application with 1 Specialist worker, approves and pays for it, submits the worker through eVDR; demo only | about 8.5 min |
+| `npm run test:exprt:smoke:headed` | Same as `test:exprt:smoke` | **No** | about 8.5 min |
+| `npm run test:exprt:end2end` | Every test of every file, every scenario in `test-files/data/exprt-scenarios.js` (one report). If a health check fails, the login, application, approval and eVDR tests don't run. | **No**: creates, submits, approves and pays for one application per scenario, submits its worker through eVDR; demo only | about 9 min today (one scenario per feature, plus the login test) |
 | `npm run test:exprt:end2end:headed` | Same as `test:exprt:end2end` | **No** | not measured |
 
 ### One feature at a time
@@ -30,13 +30,13 @@ The scripts below run one test file only (`--no-deps`), without the tests before
 | Script | Test files it runs | Safe on live? | Time |
 |--------|--------------------|---------------|------|
 | `npm run test:exprt:listing` (`:headed`) | `exprt-listing` (12 tests: status filters, every Filter item, combined filters, sort, pages, search, Licences) | **Yes** | about 2 min |
-| `npm run test:exprt:login` (`:headed`) | `exprt-login-and-access` (1 test: login, company, open EXPRT) | **Yes** | about 45 s |
-| `npm run test:exprt:login:smoke` | `exprt-login-and-access`, `@smoke` test (1 test) | **Yes** | about 45 s |
-| `npm run test:exprt:autofill` (`:headed`) | `exprt-al-autofill` (every application scenario; today only TC-AL-001) | **No**: creates and submits 1 application per scenario with `submit: true` | about 3 min per scenario |
-| `npm run test:exprt:autofill:smoke` | `exprt-al-autofill`, `@smoke` scenario (TC-AL-001) | **No**: creates and submits 1 application | about 3 min |
-| `npm run test:exprt:admin` (`:headed`) | `exprt-admin-approval` (every approval scenario; today only TC-ADMIN-001: every officer stage, Promote Proforma, payment) | **No**: approves and pays for 1 application; demo only | about 6 min, plus up to 15 min waiting for the first officer |
-| `npm run test:exprt:admin:smoke` | `exprt-admin-approval`, `@smoke` scenario (TC-ADMIN-001) | **No**: approves and pays for 1 application; demo only | about 6 min |
-| `npm run test:exprt:evdr` (`:headed`) | `exprt-evdr-submission` (1 test: employer and officer eVDR submission) | **No**: submits 1 worker through eVDR; demo only | about 1.5 min |
+| `npm run test:exprt:login` (`:headed`) | `exprt-login-and-access` (1 test: login, company, open EXPRT) | **Yes** | about 15 s |
+| `npm run test:exprt:login:smoke` | `exprt-login-and-access`, `@smoke` test (1 test) | **Yes** | about 15 s |
+| `npm run test:exprt:autofill` (`:headed`) | `exprt-al-autofill` (every application scenario; today only TC-AL-001) | **No**: creates and submits 1 application per scenario with `submit: true` | about 2 min per scenario |
+| `npm run test:exprt:autofill:smoke` | `exprt-al-autofill`, `@smoke` scenario (TC-AL-001) | **No**: creates and submits 1 application | about 2 min |
+| `npm run test:exprt:admin` (`:headed`) | `exprt-admin-approval` (every approval scenario; today only TC-ADMIN-001: every officer stage, Promote Proforma, payment) | **No**: approves and pays for 1 application; demo only | about 2.5 min, plus up to 15 min waiting for the first officer |
+| `npm run test:exprt:admin:smoke` | `exprt-admin-approval`, `@smoke` scenario (TC-ADMIN-001) | **No**: approves and pays for 1 application; demo only | about 2.5 min |
+| `npm run test:exprt:evdr` (`:headed`) | `exprt-evdr-submission` (1 test: employer and officer eVDR submission) | **No**: submits 1 worker through eVDR; demo only | about 1 min |
 
 ### Other scripts
 
@@ -189,7 +189,9 @@ playwright-exprt/
 │   ├── exprt-admin-approval.test.js     ← officers: every approval stage, Promote Proforma, then the employer pays
 │   └── exprt-evdr-submission.test.js    ← eVDR: employer submits the worker, then the JIMS HQ officer submits it
 ├── helpers/
-│   ├── login-helpers.js                 ← SSO login and OTP, company and module selection, officer login
+│   ├── login-helpers.js                 ← SSO login and OTP (with retries), company and module selection, officer login
+│   ├── exprt-session.js                 ← when a saved employer session may be reused (pure; exprt-session.unit.test.js)
+│   ├── exprt-settle.js                  ← "wait until the API calls have finished", instead of fixed pauses (exprt-settle.unit.test.js)
 │   ├── qa-api-helpers.js                ← QA Tools API: REQUIRED officer lookup, Promote Proforma
 │   ├── exprt-auth.js                    ← the employer's way into EXPRT as report steps: login, company, open EXPRT
 │   ├── exprt-cards.js                   ← reads application cards and numbers (pure; exprt-cards.unit.test.js)
@@ -360,6 +362,7 @@ None recorded yet. When a test finds one, mark it with `test.fail(true, 'Known b
 - **Search once missed a new draft.** Searching for the draft `IE68P4` right after it was created showed "0 results" although it was listed on page 2, while the draft `MB115Z` was found (31 Dec 2026, v1.10.0-beta.1). TC-LIST-011 now searches every application number and found all of them, so it has not happened again; it may only affect a draft created moments before.
 - **Clear does not remove a filter.** In Expatriate Name (and the other text filters), Clear empties the box but the chip stays and the list stays filtered; only the X on the chip removes the filter (TC-LIST-006 adds a "Finding" note when this happens).
 - **NRIC Number with letters lists applications.** NRIC Number `ZZZZZZ` shows the 4 applications that have expatriates instead of none; a 12-digit NRIC nobody has correctly shows none. The filter seems to drop letters and then match everything (TC-LIST-007 adds a "Finding" note).
+- **An In Progress application card shows no status.** The submitted application `0BRIWC`, waiting for its first officer, is listed under In Progress, but its card reads "NEW Application No. EP 0BRIWC Date Submitted 02/01/2027 …" with no status label; cards in every other status show one (2 Jan 2027). TC-LIST-001 accepts it and adds a "Finding" note.
 - **System Users does not list the logged-in user.** Roles & Permissions for the demo company lists one user (`sansolstesting@outlook.com`, company_admin), not the account the tests log in with.
 
 > **One run at a time:** the same account logging in elsewhere ends the older session. Don't run the tests in two places at once (for example the terminal and the editor's Testing panel, or a manual login in a browser).
@@ -372,15 +375,15 @@ None recorded yet. When a test finds one, mark it with `test.fail(true, 'Known b
 
 | Command | What it does |
 |---|---|
-| `npm run test:exprt` | Default read-only checks: the health check (TC-CHECK-001 to 008) and the list checks (TC-LIST-001 to 012). Safe on every environment, including live. This is the command for CI. About 3.5 minutes. |
+| `npm run test:exprt` | Default read-only checks: the health check (TC-CHECK-001 to 008) and the list checks (TC-LIST-001 to 012). Safe on every environment, including live. This is the command for CI. About 3 minutes. |
 | `npm run test:exprt:listing` | Runs `exprt-listing.test.js` only: TC-LIST-001 to 012 (statuses, every Filter item, combined filters, sort, pages, search, Licences). Read-only. About 2 minutes. |
 | `npm run test:exprt:listing:headed` | Same as above, with a visible browser |
 | `npm run test:exprt:headed` | Same as `npm run test:exprt`, with a visible browser |
-| `npm run test:exprt:smoke` | The read-only checks, then the happy path of each feature in business order (one report): login, TC-AL-001 (submit 1 new EP application, 1 Specialist worker), TC-ADMIN-001 (every officer stage, Promote Proforma, payment), then eVDR. Demo only. About 13 minutes. |
+| `npm run test:exprt:smoke` | The read-only checks, then the happy path of each feature in business order (one report): TC-AL-001 (submit 1 new EP application, 1 Specialist worker), TC-ADMIN-001 (every officer stage, Promote Proforma, payment), then eVDR. Demo only. About 8.5 minutes. |
 | `npm run test:exprt:smoke:headed` | Same as above, with a visible browser |
 | `npm run test:exprt:end2end` | Every test and every scenario in business order, in one run and one report. If the health check fails, the rest is not run. Demo only. |
 | `npm run test:exprt:end2end:headed` | Same as `npm run test:exprt:end2end`, with a visible browser (the admin test opens one browser window per officer) |
-| `npm run test:exprt:login` | Runs `exprt-login-and-access.test.js`: SSO login with the OTP, choose the company, open EXPRT. Read-only. About 45 seconds. |
+| `npm run test:exprt:login` | Runs `exprt-login-and-access.test.js`: SSO login with the OTP, choose the company, open EXPRT. Read-only. About 15 seconds. |
 | `npm run test:exprt:login:headed` | Same as above, with a visible browser |
 | `npm run test:exprt:login:smoke` | Same as `npm run test:exprt:login`: the login happy path has one test (`@smoke`) |
 | `npm run test:exprt:autofill` | Runs `exprt-al-autofill.test.js` only: one employer AL application per scenario in `APPLICATION_SCENARIOS`. |
@@ -397,6 +400,20 @@ None recorded yet. When a test finds one, mark it with `test.fail(true, 'Known b
 | `npm run report:exprt` | Opens the HTML report from the last run in your browser |
 
 Every `:headed` script is its base script plus `--headed`. The time limits are in `playwright.config.js` (10 minutes per test, 30 minutes for the admin test, 20 seconds per action). The autofill test sets its own: 5 minutes plus 3 minutes per extra worker in the scenario, multiplied by `SLOW_NETWORK`.
+
+### Speed and reliability
+
+How the tests wait, so they are fast on a normal day and still wait long enough on a slow one. Measured on demo on 2 Jan 2027, `test:exprt:smoke` went from 13.7 to 8.4 minutes with these changes.
+
+| What | How | Where |
+|---|---|---|
+| Opening a module | EXPRT, eVDR and Genesis open in a **new tab**. `selectModule` waits for the new tab or a same-tab navigation, whichever comes, then for the module page to finish its SSO redirects. (It used to wait for the old tab to navigate and sat out 15 s on every login.) | `helpers/login-helpers.js` |
+| SSO login | Waits for the real page instead of fixed pauses. Clicks Request OTP again when the OTP boxes don't appear (up to 3 times); logs in again when the SSO shows a fresh login page after Login (up to 2 times); on "Too many requests" waits 65 s and logs in once more. Each retry adds a note to the report. | `ssoLogin` in `helpers/login-helpers.js` |
+| One employer login for the read-only checks | TC-CHECK-001 logs in and saves the employer session (the EXPRT tokens in localStorage) to `.test-state/employer-session.json`. The listing tests and the autofill test open EXPRT with it (2 s instead of about 9 s) and fall back to a full login if it no longer works. Only this account and company, at most 1 hour old. The report notes "Reused the employer session". | `openExprt` in `helpers/exprt-auth.js` |
+| Waiting after a click, upload or save | `settle(page)` waits until no `/api/` request has been in flight for 150 ms (at least 400 ms, at most 15 s), instead of a fixed 1 to 4 s pause. The old pauses were covering requests that answer in 0.3 to 0.6 s (`POST /api/upload_file`, `POST /api/ap/<id>/expat-details`). | `helpers/exprt-settle.js` |
+| Searching a list | Some lists filter in the browser about 1.5 s after Enter, with no API call, so the tests wait for the application number itself to be listed. | admin and eVDR tests |
+
+When you add a step, wait for the thing the next action needs (an element, a response, `settle`), not a fixed `waitForTimeout`. The pauses still in the code are short (about 0.5 s) and sit before `click({ force: true })` on menus that are still animating: a forced click skips Playwright's "element has stopped moving" check.
 
 ---
 
@@ -504,7 +521,7 @@ Google Cloud Console → APIs & Services → OAuth consent screen → Test users
 ## Notes
 
 - `.env`, `credentials.json` and `token.json` are git-ignored. Never commit them.
-- `.test-state/` is git-ignored too: it is local run state.
+- `.test-state/` is git-ignored too: it is local run state. `employer-session.json` in it holds login tokens of the test account; delete it to force a fresh login.
 - Whether a scenario submits or accepts is part of the scenario (`application.submit`, `approval.accept` in `test-files/data/exprt-scenarios.js`), not a `.env` switch. The old `.env` switches (`AL_*`, `EXPAT_COUNT`, `SUBMIT_APPLICATION`, `ADMIN_*`, `DSS_REVIEW`, `PDF_UPLOAD_PATH` and so on) are no longer read; remove them from your `.env`.
 
 ---
