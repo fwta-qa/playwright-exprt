@@ -13,6 +13,17 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { DEFAULTS: CLEANUP_DEFAULTS, parseLimit, cleanReports } = require('./report-cleanup');
 const { reportFolder, reportCommand, showReportCommand } = require('./report-name');
+const { summaryMarkdown } = require('./report-summary');
+
+// The host of the site under test, e.g. "demo.sarawakforeignworkers.com".
+function environmentHost() {
+  const url = process.env.SSO_URL || '';
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
 require('dotenv').config({ path: path.resolve(__dirname, '..', '.env'), quiet: true });
 
 function shouldOpenReports() {
@@ -107,6 +118,7 @@ class FileReport {
   //                  shown in the Test Data column as "Type: value" instead of as notes
   constructor(options = {}) {
     this.outputDir = path.resolve(options.outputDir || 'reports');
+    this.module = String(options.module || '').trim().toLowerCase();
     this.showReport = showReportCommand(options.module);
     this.dataNoteTypes = options.dataNoteTypes || [];
     this.uatFields = [...UAT_TYPES, ...this.dataNoteTypes];
@@ -223,9 +235,24 @@ class FileReport {
 
     const files = new Set(tests.map(t => t.file)).size;
     this.printSummary(`Whole run: ${command} (${tests.length} tests in ${files} files)`, [], totals, reportPath);
+    this.writeStepSummary(command, tests, totals);
 
     if (shouldOpenReports() && openInBrowser(reportPath)) {
       console.log(` Opened the report in your browser (set OPEN_REPORT=false in .env to turn this off).\n`);
+    }
+  }
+
+  // In GitHub Actions only: the results table on the run's page (GitHub sets GITHUB_STEP_SUMMARY).
+  // The workflow uploads the report as "<module>-report-<run number>.html", so the summary names that file.
+  writeStepSummary(command, tests, totals) {
+    const summaryFile = process.env.GITHUB_STEP_SUMMARY;
+    if (!summaryFile) return;
+    const runNumber = process.env.GITHUB_RUN_NUMBER;
+    const reportFile = this.module && runNumber ? `${this.module}-report-${runNumber}.html` : '';
+    try {
+      fs.appendFileSync(summaryFile, summaryMarkdown({ command, environment: environmentHost(), reportFile }, totals, tests));
+    } catch (error) {
+      console.log(` Could not write the GitHub job summary: ${error.message}`);
     }
   }
 
@@ -244,12 +271,7 @@ class FileReport {
   }
 
   renderHtml(command, tests, totals) {
-    let environment = process.env.SSO_URL || '';
-    try {
-      environment = new URL(environment).host;
-    } catch {
-      // keep as is
-    }
+    const environment = environmentHost();
     const runAt = this.startedAt.toLocaleString();
     const overall = totals.failed > 0 ? 'fail' : totals.passed > 0 ? 'pass' : 'skip';
 
