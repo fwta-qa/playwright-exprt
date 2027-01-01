@@ -16,23 +16,15 @@ const CONFIG = {
   email: process.env.GMAIL_ADDRESS || '',
   companyName: (process.env.COMPANY_NAME || '').trim(),
   moduleName: (process.env.MODULE_NAME || 'EXPRT').trim(),
-  adminEmail: (process.env.ADMIN_EMAIL || 'jsdemo.perkeso@outlook.com').trim(),
   moduleNameAdminJS: (process.env.MODULE_NAME_ADMIN || 'EXPRT').trim(),
-  adminAction: (process.env.ADMIN_ACTION || 'approve').trim().toLowerCase(),
   decoyOtpEnabled: parseBoolean(process.env.DECOY_OTP),
   decoyOtpCode: (process.env.DECOY_OTP_CODE || '122222').trim(),
-  jobTypeNRE: parseBoolean(process.env.JOB_TYPE_NRE),
   use2FA: parseBoolean(process.env.USE_2FA),
-  pdfUploadPath: (process.env.PDF_UPLOAD_PATH || '').trim(),
-  // 'new' → "New Application"  |  'renew' → "Renew Application"
-  alApplicationType: (process.env.AL_APPLICATION_TYPE || 'new').trim().toLowerCase(),
-  // 'ep' → "Employment Pass"    |  'pvp' → "Professional Visit Pass"
-  alPassType: (process.env.AL_PASS_TYPE || 'ep').trim().toLowerCase(),
-  // Expat category option to pick from "+ Add New" dropdown
-  // Options: 'specialist' (Specialist / Shareholding) | 'crossposting' (Cross-Posting) | 'others' (Others)
-  alExpatType: (process.env.AL_EXPAT_TYPE || 'specialist').trim().toLowerCase(),
-  // Expat category for workers after the first; blank keeps the random fallback
-  alAdditionalExpatType: (process.env.AL_EXPAT_TYPE_ADDITIONAL || '').trim().toLowerCase(),
+  // Folder with the files the tests upload (photo, passport, certificates, ...). Empty = exprt-testfile/ in this
+  // project. The tests take every upload from the folder of pdfUploadPath, so it points at a file in that folder.
+  uploadDir: (process.env.UPLOAD_DIR || '').trim() || path.resolve(__dirname, '..', 'exprt-testfile'),
+  get pdfUploadPath() { return path.join(this.uploadDir, 'radio-ad.pdf'); },
+  // What to test (new or renew, pass type, workers, ...) is in test-files/data/exprt-scenarios.js, not here.
   elementTimeout: 15000,
   // Multiplies every waitFor()/timeout budget across the suite. On a slow
   // or flaky connection, the fixed 5-10s timeouts scattered through the

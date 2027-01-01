@@ -8,6 +8,8 @@ const { test, expect } = require('@playwright/test');
 const { statusFromCard } = require('./exprt-cards');
 
 const CARD = 'div[style*="min-height: 140px"]';
+// A card on the Licences listing: built differently (no min-height), a clickable box with a shadow.
+const LICENCE_CARD = 'div.cursor-pointer[style*="box-shadow"]';
 
 // The card of one application. Card text has no spaces between its parts in the DOM, so match the
 // exact element with the application number instead of the card text.
@@ -57,4 +59,4 @@ async function deleteDraftApplication(page, listUrl, { reference, applicationId 
   });
 }
 
-module.exports = { CARD, cardOf, findCard, deleteDraftApplication };
+module.exports = { CARD, LICENCE_CARD, cardOf, findCard, deleteDraftApplication };

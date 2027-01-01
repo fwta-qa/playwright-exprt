@@ -12,8 +12,10 @@ const { test, expect, devices } = require('@playwright/test');
 const { CONFIG } = require('../helpers/login-helpers');
 const { testCase, recordTestData, attachScreenshot } = require('../helpers/test-case');
 const { loginToExprt } = require('../helpers/exprt-auth');
-const { CARD, findCard, deleteDraftApplication } = require('../helpers/exprt-cleanup');
-const { referenceFromCard, statusFromCard, referenceFromForm, applicationIdFromUrl, referenceForId } = require('../helpers/exprt-cards');
+const { CARD, LICENCE_CARD, findCard, deleteDraftApplication } = require('../helpers/exprt-cleanup');
+const {
+  referenceFromCard, statusFromCard, referenceFromForm, applicationIdFromUrl, referenceForId, licenceNumberFromCard, licenceStatusFromCard,
+} = require('../helpers/exprt-cards');
 
 // The EXPRT menu, learned on demo: menu link -> page.
 const PAGES = {
@@ -326,19 +328,23 @@ test.describe('Health check (view only)', () => {
       await goToPage(exprtPage, PAGES.licences);
       const count = await resultCount(exprtPage);
       test.skip(count === 0, 'No labour licence for this company yet (the Licences listing shows 0 results)');
-      const card = exprtPage.locator(CARD).first();
+      const card = exprtPage.locator(LICENCE_CARD).first();
       await expect(card, 'A licence is counted but no card is shown').toBeVisible({ timeout: 20000 });
-      const before = exprtPage.url();
       const text = (await card.innerText()).replace(/\s+/g, ' ');
-      recordTestData('Licence', text.slice(0, 80));
-      await test.step('Click the first licence card', async () => {
+      const number = licenceNumberFromCard(text);
+      expect(number, `The licence card shows no licence number: "${text.slice(0, 80)}"`).toBeTruthy();
+      recordTestData('Licence', `${number} (${licenceStatusFromCard(text) || 'status not read'})`);
+      await test.step(`Click the card of ${number}`, async () => {
+        // Top-left corner, as for application cards (checked on demo: it opens the licence).
         await card.click({ position: { x: 20, y: 20 } });
-        await expect(exprtPage).not.toHaveURL(before, { timeout: 20000 });
+        await expect(exprtPage).toHaveURL(/\/expat\/license_applications\/view\/\?id=/, { timeout: 20000 });
         await exprtPage.waitForLoadState('networkidle').catch(() => {});
       });
-      await test.step('Verify the licence opens', async () => {
-        await expect(exprtPage).toHaveURL(/[?&]id=/);
-        await attachScreenshot(exprtPage, 'Licence');
+      await test.step('Verify Labour Licence Details opens', async () => {
+        const body = exprtPage.locator('body');
+        await expect(body).toContainText('Labour Licence Details', { timeout: 20000 });
+        await expect(body, 'The licence number is not shown').toContainText(`Labour Licence (${number})`);
+        await attachScreenshot(exprtPage, `Licence ${number}`);
       });
     }
   );

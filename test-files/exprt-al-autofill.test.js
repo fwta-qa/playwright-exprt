@@ -2,15 +2,17 @@ const { test, expect } = require('@playwright/test');
 const path = require('path');
 import { CONFIG, fullLoginFlow, waitForUrlOrRefresh, scaledTimeout } from '../helpers/login-helpers';
 const { testCase, recordTestData, attachScreenshot } = require('../helpers/test-case');
+const { loginToExprt } = require('../helpers/exprt-auth');
+const { APPLICATION_SCENARIOS, describeApplication } = require('./data/exprt-scenarios');
 
 // ─── HELPERS ──────────────────────────────────────────────────────────────────
 
 /**
  * Click the floating "+" (Add) button at the bottom right of Job Listing page,
  * then automatically pick "New Application" or "Renew Application" from the
- * popup menu based on the AL_APPLICATION_TYPE env variable.
+ * popup menu based on the scenario's application type.
  */
-async function clickAddALButton(page) {
+async function clickAddALButton(page, application) {
   console.log('\n➕ Looking for the + button...');
 
   // Wait for the page to fully settle before attempting the click
@@ -30,12 +32,12 @@ async function clickAddALButton(page) {
   await page.waitForTimeout(800);
 
   // ── Pick "New Application" or "Renew Application" from the popup ─────────
-  // AL_APPLICATION_TYPE env controls which option to choose (default: 'new').
-  const applicationType = CONFIG.alApplicationType; // 'new' | 'renew'
+  // The scenario's application type decides which option to choose.
+  const applicationType = application.type; // 'new' | 'renew' (from the scenario)
   const isRenew = applicationType === 'renew';
   const optionText = isRenew ? 'Renew Application' : 'New Application';
 
-  console.log(`📋 Application type from ENV (AL_APPLICATION_TYPE="${applicationType}"): selecting "${optionText}"`);
+  console.log(`📋 Scenario application type "${applicationType}": selecting "${optionText}"`);
 
   // Use the broadest possible text selector — matches ANY element (div, li, span, button…)
   // that contains the exact text. This avoids the role-mismatch problem entirely.
@@ -56,7 +58,7 @@ async function clickAddALButton(page) {
   console.log('⏳ Waiting for "Choose your Pass" dialog to appear...');
   await page.waitForTimeout(1000);
 
-  const passType = isRenew ? 'ep' : CONFIG.alPassType; // renew only supports EP
+  const passType = isRenew ? 'ep' : application.pass; // renew only supports EP
   const isPvp = passType === 'pvp';
   const passTitle = isRenew ? 'Employment Pass' : (isPvp ? 'Professional Visit Pass' : 'Employment Pass');
   console.log(`📋 Pass type selection for ${applicationType}: "${passTitle}"`);
@@ -152,7 +154,7 @@ async function captureApplicationIdentifiers(page) {
   }
 }
 
-async function fillAndNavigateEXPRTForm(targetPage) {
+async function fillAndNavigateEXPRTForm(targetPage, application) {
   console.log('📝 Starting EXPRT Form automation...');
 
   // Summary of what this run actually did — attached to the HTML report at
@@ -353,9 +355,9 @@ async function fillAndNavigateEXPRTForm(targetPage) {
     // Number of expatriate workers to add, controlled via EXPAT_COUNT env
     // (defaults to 1). New applications show a type menu; renew applications
     // skip that menu and open the expat modal directly.
-    const expatCount = Math.max(1, parseInt(process.env.EXPAT_COUNT || '1', 10));
-    const isRenew = CONFIG.alApplicationType === 'renew';
-    console.log(`📋 EXPAT_COUNT from ENV: ${expatCount} expatriate worker(s) will be added.`);
+    const expatCount = Math.max(1, application.workers.length);
+    const isRenew = application.type === 'renew';
+    console.log(`📋 Scenario: ${expatCount} expatriate worker(s) will be added.`);
     if (isRenew) {
       console.log('📋 Renew application: skipping expatriate-type selection menu.');
     }
@@ -376,16 +378,8 @@ async function fillAndNavigateEXPRTForm(targetPage) {
 
       let expatType = null;
       if (!isRenew) {
-        // Worker #1 uses AL_EXPAT_TYPE from ENV ('specialist' | 'crossposting' |
-        // 'others'). Additional workers use AL_EXPAT_TYPE_ADDITIONAL when set;
-        // otherwise they are randomized between Cross-Posting and Others.
-        if (expatIndex === 0) {
-          expatType = CONFIG.alExpatType;
-        } else if (CONFIG.alAdditionalExpatType) {
-          expatType = CONFIG.alAdditionalExpatType;
-        } else {
-          expatType = Math.random() < 0.5 ? 'crossposting' : 'others';
-        }
+        // Each worker's category comes from the scenario ('specialist' | 'crossposting' | 'others').
+        expatType = application.workers[expatIndex];
 
         let expatOptionRegex;
         if (expatType === 'crossposting' || expatType === 'cross-posting') {
@@ -552,9 +546,13 @@ async function fillAndNavigateEXPRTForm(targetPage) {
       console.log(`  ➕ Filled First Name: "${randomFirstName}"`);
 
       // Fill Last Name * (target inside dialog)
+      // The form has a "No Last Name" checkbox next to the box, which also matches "Last Name", so keep only
+      // the text box.
       const lastNameInput = dialogModal.locator('input[name*="lastName"], input[name*="last_name"]').first()
         .or(dialogModal.getByLabel(/Last Name/i).first())
-        .or(targetPage.locator('text=Last Name >> xpath=following::input[1]').first());
+        .or(targetPage.locator('text=Last Name >> xpath=following::input[1]').first())
+        .and(targetPage.locator('input:not([type="checkbox"])'))
+        .first();
 
       await lastNameInput.waitFor({ state: 'visible', timeout: 8000 });
       await lastNameInput.scrollIntoViewIfNeeded();
@@ -621,7 +619,7 @@ async function fillAndNavigateEXPRTForm(targetPage) {
             await targetPage.waitForTimeout(500);
             const opt = targetPage.locator('[role="option"]')
               .filter({ hasText: new RegExp(`^${chosenOption}$`, 'i') }).first();
-            if (await opt.isVisible({ timeout: 3000 }).catch(() => false)) {
+            if (await opt.waitFor({ state: 'visible', timeout: 3000 }).then(() => true, () => false).catch(() => false)) {
               await opt.click();
               console.log(`  ➕ Selected Expatriate [${labelOrText}]: "${chosenOption}"`);
             } else {
@@ -1992,15 +1990,15 @@ async function fillAndNavigateEXPRTForm(targetPage) {
       try {
         console.log('👥 Page 5: Processing Local Understudy Candidates...');
 
-        const shouldAddCandidates = expatIndex === 0 && process.env.ADD_LOCAL_CANDIDATES === 'true';
-        const candidateTargetCount = parseInt(process.env.CANDIDATE_COUNT || '1', 10);
+        const shouldAddCandidates = expatIndex === 0 && application.candidates > 0;
+        const candidateTargetCount = application.candidates;
 
         if (expatIndex !== 0) {
           console.log(`⏭️ Skipping Local Understudy Candidates — only Worker #1 registers candidates (this is Worker #${expatIndex + 1}).`);
           reportData.localUnderstudyCandidates.status = 'skipped (not first worker)';
         } else if (!shouldAddCandidates) {
-          console.log('⏭️ ADD_LOCAL_CANDIDATES is false or empty in ENV. Skipping candidate forms.');
-          reportData.localUnderstudyCandidates.status = 'skipped (ADD_LOCAL_CANDIDATES=false)';
+          console.log('⏭️ The scenario has no local candidates. Skipping candidate forms.');
+          reportData.localUnderstudyCandidates.status = 'skipped (scenario has no candidates)';
         } else {
           reportData.localUnderstudyCandidates.attempted = true;
           reportData.localUnderstudyCandidates.count = candidateTargetCount;
@@ -2429,19 +2427,17 @@ async function fillAndNavigateEXPRTForm(targetPage) {
       await attachScreenshot(targetPage, 'employer-declaration-page');
 
       // ── Final Submit ──────────────────────────────────────────────────────
-      // The declaration text explicitly states submission is legally binding
-      // and triggers payment obligations. Gate this behind an explicit env
-      // flag so it never fires by accident during routine test runs.
-      // Enable via: SUBMIT_APPLICATION=true
-      const shouldSubmit = process.env.SUBMIT_APPLICATION === 'true';
+      // The declaration is legally binding, so whether to submit is part of the scenario
+      // (test-files/data/exprt-scenarios.js: application.submit).
+      const shouldSubmit = application.submit;
 
       if (!shouldSubmit) {
-        console.log('⏭️ SUBMIT_APPLICATION is not "true" in ENV. Skipping final Submit click (dry run stops here).');
-        reportData.finalSubmit.status = 'skipped (SUBMIT_APPLICATION=false)';
+        console.log('⏭️ The scenario does not submit. Skipping the final Submit click.');
+        reportData.finalSubmit.status = 'skipped (scenario does not submit)';
       } else {
         reportData.finalSubmit.attempted = true;
         try {
-          console.log('🚀 SUBMIT_APPLICATION=true — clicking final "Submit" button...');
+          console.log('🚀 Clicking the final "Submit" button...');
           const submitBtn = targetPage.getByRole('button', { name: /^Submit$/i }).first()
             .or(targetPage.locator('button:has-text("Submit")').first());
 
@@ -2500,75 +2496,107 @@ async function fillAndNavigateEXPRTForm(targetPage) {
     throw Object.assign(err, { reportData });
   }
 }
-test.describe('AL application (employer)', () => {
+// The files the form uploads, all from CONFIG.uploadDir (see the path.join(pdfDir, ...) calls above).
+const UPLOAD_FILES = ['radio-ad.pdf', 'face.jpeg', 'passport.jpg', 'certifcate.png', 'resume.pdf', 'site.jpg', 'transfer.png', 'letter.jpeg', 'IC.png', 'LHDN.png', 'chart.pdf'];
+const RENEW_UPLOAD_FILES = ['5U3G3R.pdf', 'payslip.jpg', 'incometax.jpg'];
 
+// The phases fillAndNavigateEXPRTForm reports on. Each one catches its own errors and records
+// "failed: ..." instead of throwing, so the test checks them at the end.
+function failedPhases(reportData) {
+  const phases = [
+    ['Corporate Details', reportData.corporateDetails],
+    ...reportData.expatriateWorkers.map(w => [`Expatriate Worker ${w.index}`, w.status]),
+    ['Local Understudy Candidates', reportData.localUnderstudyCandidates?.status],
+    ['Additional Attachment', reportData.additionalAttachment?.status],
+    ["Employer's Declaration", reportData.employerDeclaration?.status],
+    ['Final Submit', reportData.finalSubmit?.status],
+  ];
+  return phases.filter(([, status]) => /^failed/i.test(String(status || ''))).map(([name, status]) => `${name}: ${status}`);
+}
+
+test.describe('AL application (employer)', () => {
+  // One test per scenario in test-files/data/exprt-scenarios.js.
+  for (const scenario of APPLICATION_SCENARIOS) {
+  const { application } = scenario;
   test(
-    'TC-AL-001: Verify able to fill in and submit an AL application',
+    `${scenario.id}: ${scenario.title}`,
     testCase({
-      tag: '@autofill',
-      data: 'Registered employer account; random expatriate workers (EXPAT_COUNT); upload files from the PDF_UPLOAD_PATH folder',
+      tag: scenario.tags,
+      data: `${describeApplication(application)}; random worker details; upload files from ${path.basename(CONFIG.uploadDir)}/`,
       actions: [
         'Log in to SSO, choose the company and open EXPRT.',
-        'Click "+" and choose New Application (or Renew Application).',
+        `Click "+" and choose ${application.type === 'renew' ? 'Renew' : 'New'} Application, then ${application.pass.toUpperCase()}.`,
         'Fill in Corporate Details (pages 1 and 2) and upload its documents.',
-        'Add each expatriate worker and fill in the worker form.',
-        'Add Local Understudy Candidates (if ADD_LOCAL_CANDIDATES=true).',
+        `Add ${application.workers.length} expatriate worker(s) and fill in each worker form.`,
+        ...(application.candidates ? [`Add ${application.candidates} Local Understudy Candidate(s) for the first worker.`] : []),
         'Upload the Additional Attachments.',
-        "Sign the Employer's Declaration and click Submit (if SUBMIT_APPLICATION=true).",
+        `Sign the Employer's Declaration${application.submit ? ' and click Submit' : ''}.`,
       ],
-      expected: 'Every step saves and moves on; the application is created and, with SUBMIT_APPLICATION=true, submitted',
+      expected: application.submit
+        ? 'Every step saves and moves on; the application is submitted'
+        : 'Every step saves and moves on; the application is created but not submitted',
       scenario:
-        'Worker 1 uses AL_EXPAT_TYPE and later workers AL_EXPAT_TYPE_ADDITIONAL. The Application No. and ID are saved to ' +
-        '.test-state/last-application-id.json as soon as the application is created, for the admin and eVDR tests. ' +
-        'With SUBMIT_APPLICATION=false the run stops before the final Submit.',
+        'The Application No. and ID are saved to .test-state/last-application-id.json as soon as the application is created, ' +
+        'for the admin and eVDR tests.',
     }),
     async ({ page }, testInfo) => {
     // This flow spans login/OTP + N expatriate workers (each a 5-page modal
     // fill with uploads) + candidates + attachments + declaration/signature.
-    // A fixed timeout doesn't scale with EXPAT_COUNT, so give a generous
+    // A fixed timeout doesn't scale with the number of workers, so give a generous
     // base budget for one worker plus extra time per additional worker.
-    const expatCountForTimeout = Math.max(1, parseInt(process.env.EXPAT_COUNT || '1', 10));
+    const expatCountForTimeout = Math.max(1, application.workers.length);
     // Also scaled by SLOW_NETWORK (via scaledTimeout) so a slow/flaky
     // connection gets a proportionally longer overall budget, not just
     // longer individual element waits — a run that keeps hitting retries
     // on every step needs more total time, not just more patience per step.
     const dynamicTimeout = scaledTimeout(300000 + (expatCountForTimeout - 1) * 180000); // +3min per extra worker
     test.setTimeout(dynamicTimeout);
-    console.log(`⏱️ Test timeout set to ${dynamicTimeout / 1000}s for EXPAT_COUNT=${expatCountForTimeout}${CONFIG.networkTimeoutMultiplier !== 1 ? ` (SLOW_NETWORK=${CONFIG.networkTimeoutMultiplier}x)` : ''}.`);
+    console.log(`⏱️ Test timeout set to ${dynamicTimeout / 1000}s for ${expatCountForTimeout} worker(s)${CONFIG.networkTimeoutMultiplier !== 1 ? ` (SLOW_NETWORK=${CONFIG.networkTimeoutMultiplier}x)` : ''}.`);
 
     const runStartedAt = new Date().toISOString();
 
-    // Snapshot of the ENV configuration that drove this run's behavior, so
-    // the report shows exactly what was toggled on/off for reproducibility.
+    // The scenario that drove this run, for the report.
     const envSnapshot = {
-      AL_APPLICATION_TYPE: process.env.AL_APPLICATION_TYPE || 'new',
-      AL_PASS_TYPE: process.env.AL_PASS_TYPE || 'ep',
-      AL_EXPAT_TYPE: process.env.AL_EXPAT_TYPE || 'specialist',
-      EXPAT_COUNT: process.env.EXPAT_COUNT || '1',
-      ADD_LOCAL_CANDIDATES: process.env.ADD_LOCAL_CANDIDATES || 'false',
-      CANDIDATE_COUNT: process.env.CANDIDATE_COUNT || '1',
-      SUBMIT_APPLICATION: process.env.SUBMIT_APPLICATION || 'false',
+      scenario: scenario.id,
+      type: application.type,
+      pass: application.pass,
+      workers: application.workers.join(', '),
+      candidates: application.candidates,
+      submit: application.submit,
     };
 
     let reportData = null;
 
     try {
-      // Step 1: Log into the SSO hub (Tab 1)
-      const exprtPage = await fullLoginFlow(page);
-      expect(exprtPage.url()).not.toContain('login');
-      console.log('✅ Successfully logged into the SSO hub (Tab 1)');
+      // Step 0: every file the form uploads must exist. A missing file leaves an upload pop-up open over the form,
+      // which then blocks the next click until the test times out.
+      await test.step(`Verify the upload files are in ${CONFIG.uploadDir}`, async () => {
+        const fs = require('fs');
+        const needed = application.type === 'renew' ? [...UPLOAD_FILES, ...RENEW_UPLOAD_FILES] : UPLOAD_FILES;
+        const missing = needed.filter(name => !fs.existsSync(path.join(CONFIG.uploadDir, name)));
+        expect(missing, `Missing upload files in ${CONFIG.uploadDir} (set UPLOAD_DIR in .env, or leave it empty for exprt-testfile/)`).toEqual([]);
+      });
+
+      // Step 1: Log in, choose the company and open EXPRT (a new tab), as report steps.
+      const exprtPage = await loginToExprt(page);
 
       // Step 2: Continue straight to waiting for the correct layout state
       console.log('⏳ Confirming EXPRT application page state...');
       await waitForUrlOrRefresh(exprtPage, '**/expat/applications/**/', 10000, 3);  // remove sansols for dev
 
       // Step 3: Now interact with Tab 2 safely
-      await clickAddALButton(exprtPage);
+      await clickAddALButton(exprtPage, application);
 
       // Step 4: Execute the Form Prefill & Step Navigation Flow
-      reportData = await fillAndNavigateEXPRTForm(exprtPage);
+      reportData = await fillAndNavigateEXPRTForm(exprtPage, application);
 
       console.log('✅ Form automated completely up to the submission phase!');
+
+      await test.step('Verify every part of the application was filled in', async () => {
+        const failed = failedPhases(reportData);
+        expect(failed, `Parts of the application failed:\n${failed.join('\n')}`).toEqual([]);
+        if (application.submit) expect(reportData.finalSubmit.status, 'The application should be submitted').toBe('submitted');
+      });
 
       // Take screenshot of the form page on Tab 2
       await attachScreenshot(exprtPage, 'job-form-page', { fullPage: false });
@@ -2599,8 +2627,7 @@ test.describe('AL application (employer)', () => {
         contentType: 'application/json',
       });
 
-      // The same data in the report: settings and generated workers in Test Data, each phase's outcome as a note.
-      recordTestData('Settings', Object.entries(envSnapshot).map(([key, value]) => `${key}=${value}`).join(', '));
+      // The same data in the report: generated workers in Test Data, each phase's outcome as a note.
       const phases = reportData || {};
       for (const w of phases.expatriateWorkers || []) {
         recordTestData(`Worker ${w.index}`, `${w.name || '?'}, ${w.nationality || '?'}, ${w.type || '?'}`);
@@ -2617,5 +2644,5 @@ test.describe('AL application (employer)', () => {
       console.log('\n📊 QA Summary:\n' + JSON.stringify(summary, null, 2));
     }
   });
-
+  }
 });
