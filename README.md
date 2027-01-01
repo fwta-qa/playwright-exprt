@@ -8,7 +8,7 @@ Playwright tests for the **EXPRT** module (Expatriate AL / Approval Letter appli
 
 > **Every script name includes `exprt`** (`npm run test:exprt`, `npm run test:exprt:autofill`, `npm run report:exprt` and so on). EXPRT shares its frontend repository with SANSOLS and HAVEN, so a CI run or a report has to show which module it tested. There is no plain `npm test`.
 
-Every script, the test files it runs, whether it is safe on the live site, and about how long it takes. Times have not been measured yet; they depend mostly on `EXPAT_COUNT` (each extra worker adds a full 5-page worker form) and on how many officer stages the application goes through. A `:headed` script runs the same tests with a visible browser.
+Every script, the test files it runs, whether it is safe on the live site, and about how long it takes. Times depend mostly on the number of workers in the scenario (each extra worker adds a full 5-page worker form) and on how long the QA Tools API takes to name the next officer. A `:headed` script runs the same tests with a visible browser.
 
 **Safe on live** means the script only reads: it creates, submits, approves or pays for nothing. The only exception is TC-CHECK-007 and 008, which open New and Renew Application (EXPRT creates a draft as soon as Proceed is clicked) and then delete exactly that draft. Scripts marked **No** change real data. The admin and eVDR tests also need the QA Tools API, which only exists on demo.
 
@@ -18,7 +18,9 @@ Every script, the test files it runs, whether it is safe on the live site, and a
 |--------|--------------------|---------------|------|
 | `npm run test:exprt` | `exprt-health-check`, `exprt-listing` (20 tests) | **Yes** | about 3.5 min |
 | `npm run test:exprt:headed` | Same as `test:exprt` | **Yes** | about 3.5 min |
-| `npm run test:exprt:end2end` | `exprt-health-check`, `exprt-listing`, then `exprt-login-and-access`, `exprt-al-autofill`, `exprt-admin-approval` and `exprt-evdr-submission` (24 tests, one report). If a health check fails, the login, application, approval and eVDR tests don't run. | **No**: creates 1 application (submits it if `SUBMIT_APPLICATION=true`), approves and pays for it, submits its worker through eVDR; demo only | not measured |
+| `npm run test:exprt:smoke` | `exprt-health-check`, `exprt-listing`, then the `@smoke` test of `exprt-login-and-access`, `exprt-al-autofill` (TC-AL-001), `exprt-admin-approval` (TC-ADMIN-001) and `exprt-evdr-submission` (24 tests, one report) | **No**: submits 1 new EP application with 1 Specialist worker, approves and pays for it, submits the worker through eVDR; demo only | about 13 min |
+| `npm run test:exprt:smoke:headed` | Same as `test:exprt:smoke` | **No** | about 13 min |
+| `npm run test:exprt:end2end` | Every test of every file, every scenario in `test-files/data/exprt-scenarios.js` (one report). If a health check fails, the login, application, approval and eVDR tests don't run. | **No**: creates, submits, approves and pays for one application per scenario, submits its worker through eVDR; demo only | about 13 min today (one scenario per feature) |
 | `npm run test:exprt:end2end:headed` | Same as `test:exprt:end2end` | **No** | not measured |
 
 ### One feature at a time
@@ -30,9 +32,11 @@ The scripts below run one test file only (`--no-deps`), without the tests before
 | `npm run test:exprt:listing` (`:headed`) | `exprt-listing` (12 tests: status filters, every Filter item, combined filters, sort, pages, search, Licences) | **Yes** | about 2 min |
 | `npm run test:exprt:login` (`:headed`) | `exprt-login-and-access` (1 test: login, company, open EXPRT) | **Yes** | about 45 s |
 | `npm run test:exprt:login:smoke` | `exprt-login-and-access`, `@smoke` test (1 test) | **Yes** | about 45 s |
-| `npm run test:exprt:autofill` (`:headed`) | `exprt-al-autofill` (1 test: the employer AL application) | **No**: creates 1 application; submits it only if `SUBMIT_APPLICATION=true` | not measured |
-| `npm run test:exprt:admin` (`:headed`) | `exprt-admin-approval` (1 test: every officer stage, Promote Proforma, payment) | **No**: approves and pays for 1 application (only advances stages if `ADMIN_ACCEPT_REVIEW=true`); demo only | not measured |
-| `npm run test:exprt:evdr` (`:headed`) | `exprt-evdr-submission` (1 test: employer and officer eVDR submission) | **No**: submits 1 worker through eVDR; demo only | not measured |
+| `npm run test:exprt:autofill` (`:headed`) | `exprt-al-autofill` (every application scenario; today only TC-AL-001) | **No**: creates and submits 1 application per scenario with `submit: true` | about 3 min per scenario |
+| `npm run test:exprt:autofill:smoke` | `exprt-al-autofill`, `@smoke` scenario (TC-AL-001) | **No**: creates and submits 1 application | about 3 min |
+| `npm run test:exprt:admin` (`:headed`) | `exprt-admin-approval` (every approval scenario; today only TC-ADMIN-001: every officer stage, Promote Proforma, payment) | **No**: approves and pays for 1 application; demo only | about 6 min, plus up to 15 min waiting for the first officer |
+| `npm run test:exprt:admin:smoke` | `exprt-admin-approval`, `@smoke` scenario (TC-ADMIN-001) | **No**: approves and pays for 1 application; demo only | about 6 min |
+| `npm run test:exprt:evdr` (`:headed`) | `exprt-evdr-submission` (1 test: employer and officer eVDR submission) | **No**: submits 1 worker through eVDR; demo only | about 1.5 min |
 
 ### Other scripts
 
@@ -43,7 +47,7 @@ The scripts below run one test file only (`--no-deps`), without the tests before
 | `npm run test:exprt:ui` | Opens Playwright's interactive UI runner | Depends on what you run | — |
 | `npm run report:exprt` | Opens the interactive report of the last run | **Yes** | instant |
 
-**What each feature script needs first:** `admin` needs a Submitted application (run `test:exprt:autofill` with `SUBMIT_APPLICATION=true`, or set `APPLICATION_ID` and `APPLICATION_REF_NO`), and `evdr` needs an application that is approved **and** paid (run `test:exprt:admin` with `ADMIN_ACCEPT_REVIEW=true`). `npm run test:exprt:end2end` runs them in that order. See [How the tests hand off](#how-the-tests-hand-off).
+**What each feature script needs first:** `admin` needs a Submitted application (run `test:exprt:autofill`, or set `APPLICATION_ID` and `APPLICATION_REF_NO`), and `evdr` needs an application that is approved **and** paid (run `test:exprt:admin`). `npm run test:exprt:smoke` and `test:exprt:end2end` run them in that order. See [How the tests hand off](#how-the-tests-hand-off).
 
 The full list of commands, with what each one checks, is under [Useful Commands](#useful-commands).
 
@@ -71,7 +75,7 @@ npm install
 npx playwright install chromium
 ```
 
-**3. Create your `.env`.** Copy `env.example` to `.env` and fill in the values (see [Configuration](#configuration)). Point `PDF_UPLOAD_PATH` at a folder that has every [upload file](#upload-files).
+**3. Create your `.env`.** Copy `env.example` to `.env` and fill in the values (see [Configuration](#configuration)). The [upload files](#upload-files) are in `exprt-testfile/`; set `UPLOAD_DIR` only to use another folder.
 
 **4. Run the health check** (read-only: logs in, chooses the company and looks at every EXPRT page):
 
@@ -87,13 +91,13 @@ To watch it in a real browser window, run `npm run test:exprt:headed`.
 npm run test:exprt:autofill
 ```
 
-To watch it in a real browser window, run `npm run test:exprt:autofill:headed`. With the default `SUBMIT_APPLICATION=false` it fills in the whole application but does not submit it.
+To watch it in a real browser window, run `npm run test:exprt:autofill:headed`. It fills in and **submits** an application for every scenario in `test-files/data/exprt-scenarios.js` (see [Scenarios](#scenarios)).
 
 ---
 
 ## Configuration
 
-The tests read these variables from `.env`. `env.example` has every one of them with a comment.
+`.env` only says **where** to test and **with which accounts**. **What** to test (new or renew, pass type, workers, each officer's decision, ...) is in the [scenario file](#scenarios): you choose a scenario by running its script, not by editing `.env`. `env.example` has every variable with a comment.
 
 ### Login
 
@@ -111,37 +115,15 @@ The tests read these variables from `.env`. `env.example` has every one of them 
 | `MODULE_NAME` | The module tile the employer opens (default `EXPRT`). |
 | `MODULE_NAME_ADMIN` | The tile officers open after login (`Genesis`, the gateway into the SANSOLS admin area). |
 | `MODULE_NAME_EVDR` | The eVDR module tile on the employer dashboard (default `eVDR`). |
-| `ADMIN_EMAIL` | Fallback officer email. The tests find the real officer through the QA Tools API, so this is rarely used. |
+| `UPLOAD_DIR` | Folder with the [upload files](#upload-files). Empty uses `exprt-testfile/` in this project. |
 
-### Employer application (`exprt-al-autofill`)
-
-| Variable | Purpose |
-|---|---|
-| `AL_APPLICATION_TYPE` | `new` (default) or `renew`. A renewal always uses Employment Pass and fills the Employment Pass History page. |
-| `AL_PASS_TYPE` | `ep` (default, Employment Pass) or `pvp` (Professional Visit Pass). |
-| `AL_EXPAT_TYPE` | Category of the **first** worker: `specialist` (default, Specialist / Shareholding), `crossposting` or `others`. |
-| `AL_EXPAT_TYPE_ADDITIONAL` | Category for every worker after the first. Empty picks Cross-Posting or Others at random. |
-| `EXPAT_COUNT` | How many expatriate workers to add (default `1`). Each one adds about 3 minutes to the time limit. |
-| `PDF_UPLOAD_PATH` | Path of `radio-ad.pdf`. **Every other upload file is read from the same folder**, see [Upload files](#upload-files). |
-| `ADD_LOCAL_CANDIDATES`, `CANDIDATE_COUNT` | Add Local Understudy Candidates for the first worker (default `false`, `1`). |
-| `SUBMIT_APPLICATION` | `true` clicks the final Submit on the Employer's Declaration. The declaration is legally binding, so the default is `false`. |
-
-### Officer approval and payment (`exprt-admin-approval`)
+### QA Tools and a specific application (`exprt-admin-approval`, `exprt-evdr-submission`)
 
 | Variable | Purpose |
 |---|---|
-| `QA_TOOLS_BASE_URL` | The QA Tools API (default `https://api-demo.e-vdr.com`). It names the officer REQUIRED at each stage and skips the proforma period. Demo only. |
+| `QA_TOOLS_BASE_URL` | The QA Tools API. It names the officer REQUIRED at each stage and skips the proforma period. **It must belong to the same environment as `SSO_URL`**: for demo use `https://api-demo.e-vdr.com`. The dev dashboard (`https://api-dev.e-vdr.com`) does not know demo applications and answers `[]`, so the admin test finds no officer. |
 | `QA_TOOLS_USERNAME`, `QA_TOOLS_PASSWORD` | QA Tools login. Ask the QA team. **Put the password in double quotes** (`QA_TOOLS_PASSWORD="#..."`): without quotes, a value starting with `#` is read as a comment and comes through empty. |
 | `APPLICATION_ID`, `APPLICATION_REF_NO` | Run the admin or eVDR test against a specific application: the UUID from `?id=` in the address and the short "No. XXXXXX" reference. Set both or neither. Empty uses the last application from `.test-state/`. |
-| `ADMIN_ACCEPT_REVIEW` | `true` clicks ACCEPT / SUBMIT / REVIEW at every stage, which moves the application to the next officer. `false` only fills in and saves each stage. The code treats anything other than `true` as `false`; `env.example` sets it to `true`. |
-| `ADMIN_RECOMMENDATION` | Decision per worker at the JIMS-style stages: `recommend` (default), `not_recommend` or `random`. |
-| `SITE_INSPECTION_REQUIRED` | JKLE stage: `false` (default) unticks Site Inspection Required, which shows the Recommend control. |
-| `DSS_REVIEW` | ILMU Director stage: `optional` (default) or `mandatory`. `mandatory` adds the Deputy State Secretary stage. |
-| `STATE_SECRETARY_DECISION` | Last stage: `approve` (default), `reject` or `random`. |
-| `JKLE_AGENCY_CONFIRM` | Answer to "No Mandatory JKLE Agency Selected": `confirm` (default) or `cancel`. |
-| `USE_EWALLET_CREDITS` | Use eWallet credits for the payment when the balance is above RM 0.00 (default `false`). |
-
-### eVDR (`exprt-evdr-submission`)
 
 | Variable | Purpose |
 |---|---|
@@ -151,9 +133,44 @@ The tests read these variables from `.env`. `env.example` has every one of them 
 
 ### Upload files
 
-The autofill test uploads these files. It takes them from the folder that `PDF_UPLOAD_PATH` points into:
+The autofill test uploads these files from `UPLOAD_DIR` (empty: `exprt-testfile/` in this project). Its first step checks that every file it needs is there:
 
 `radio-ad.pdf`, `face.jpeg`, `passport.jpg`, `certifcate.png` (spelled like this), `resume.pdf`, `site.jpg`, `transfer.png`, `letter.jpeg`, `IC.png`, `LHDN.png`, `chart.pdf`, and for renewals also `5U3G3R.pdf`, `payslip.jpg` and `incometax.jpg`.
+
+### Scenarios
+
+What the application and approval tests do is in `test-files/data/exprt-scenarios.js`. **Each entry is one test**, with its own ID, title and tags, so every scenario shows as its own row in the report. To run a scenario, run its script or tag (for example `npm run test:exprt:autofill:smoke`, or `npx playwright test --project=autofill --no-deps --grep TC-AL-001`); you never edit `.env` for it. To add a scenario, add an entry to the list.
+
+`APPLICATION_SCENARIOS` (`exprt-al-autofill`), field `application`:
+
+| Field | Values |
+|---|---|
+| `type` | `'new'` or `'renew'`. A renewal always uses Employment Pass, has no worker-type menu and fills the Employment Pass History page. |
+| `pass` | `'ep'` (Employment Pass) or `'pvp'` (Professional Visit Pass, "COMING SOON" on demo). |
+| `workers` | One entry per expatriate worker: `'specialist'` (Specialist / Shareholding), `'crossposting'` or `'others'`. For a renewal the entries only give the number of workers. |
+| `candidates` | Local Understudy Candidates for the first worker (`0` = none). |
+| `submit` | `true` clicks the final Submit on the Employer's Declaration. `false` fills in everything and stops before Submit. |
+
+`APPROVAL_SCENARIOS` (`exprt-admin-approval`), fields `approval` and `payment`:
+
+| Field | Values |
+|---|---|
+| `approval.recommendation` | Each JIMS-style stage, per worker: `'recommend'`, `'not_recommend'` or `'random'`. |
+| `approval.siteInspection` | JKLE stage: `false` unticks Site Inspection Required (which shows the Recommend control), `true` leaves it ticked. |
+| `approval.dss` | ILMU Director stage: `'optional'` or `'mandatory'` (adds the Deputy State Secretary stage). |
+| `approval.stateSecretary` | Last stage: `'approve'`, `'reject'` or `'random'`. |
+| `approval.jkleAgency` | Answer to "No Mandatory JKLE Agency Selected": `'confirm'` or `'cancel'`. |
+| `approval.accept` | `true` clicks ACCEPT / SUBMIT / REVIEW at every stage. `false` only fills in and saves each stage, so the application does not move on. |
+| `payment.ewallet` | Use eWallet credits for the payment when the balance is above RM 0.00. |
+
+The scenarios today:
+
+| ID | Tag | Scenario |
+|----|-----|----------|
+| TC-AL-001 | `@autofill` `@smoke` | New EP application, 1 Specialist worker, no local candidates, submitted |
+| TC-ADMIN-001 | `@admin` `@smoke` | Every officer recommends, Site Inspection not required, DSS optional, State Secretary approves, JKLE agency pop-up confirmed, every stage accepted; paid without eWallet |
+
+Planned next (not written yet): cross-posting, others, 3 workers, local candidates and renewal for the application; DSS mandatory, State Secretary reject, Not Recommend and Site Inspection required for the approval.
 
 ---
 
@@ -163,11 +180,12 @@ The autofill test uploads these files. It takes them from the folder that `PDF_U
 playwright-exprt/
 ├── test-files/
 │   ├── data/
-│   │   └── exprt-listing.js             ← fixed values for the list tests (division, MSIC code, no-match values)
+│   │   ├── exprt-listing.js             ← fixed values for the list tests (division, MSIC code, no-match values)
+│   │   └── exprt-scenarios.js           ← what each application and approval test does (one entry = one test)
 │   ├── exprt-health-check.test.js       ← read-only health check, what `npm run test:exprt` runs (TC-CHECK-001 to 008)
 │   ├── exprt-listing.test.js            ← read-only: filters, sort, pages and search on both lists (TC-LIST-001 to 012)
 │   ├── exprt-login-and-access.test.js   ← read-only: SSO login, choose the company, open EXPRT (TC-EXPRT-001)
-│   ├── exprt-al-autofill.test.js        ← employer: fills in (and optionally submits) an AL application
+│   ├── exprt-al-autofill.test.js        ← employer: fills in and submits an AL application per scenario
 │   ├── exprt-admin-approval.test.js     ← officers: every approval stage, Promote Proforma, then the employer pays
 │   └── exprt-evdr-submission.test.js    ← eVDR: employer submits the worker, then the JIMS HQ officer submits it
 ├── helpers/
@@ -193,7 +211,7 @@ playwright-exprt/
 └── .env                                 ← your settings (not in git)
 ```
 
-The tests run as six Playwright projects in business order: `check` (health check) first, `listing` (lists, read-only; nothing waits for it, so a list problem doesn't stop the rest), then `login` (depends on `check`), `autofill` (depends on `login`), `admin` (depends on `autofill`) and `evdr` (depends on `admin`). `npm run test:exprt` runs `check` and `listing`. `npm run test:exprt:end2end` runs all six in one Playwright run, so they end up in one report; if one fails, the next is not run and shows as **NOT RUN**. The single-feature scripts use `--no-deps`, so `npm run test:exprt:admin` runs only the admin test.
+The tests run as six Playwright projects in business order: `check` (health check) first, `listing` (lists, read-only; nothing waits for it, so a list problem doesn't stop the rest), then `login`, `autofill`, `admin` and `evdr`. Those four each depend on `check` only (a dependency would ignore `--grep`, so chaining them would run every scenario in `:smoke`); they still run in business order because the config uses one worker, as in HAVEN. `npm run test:exprt` runs `check` and `listing`. `npm run test:exprt:smoke` and `test:exprt:end2end` run all six in one Playwright run, so they end up in one report; if the health check fails, the rest is not run and shows as **NOT RUN**. The single-feature scripts use `--no-deps`, so `npm run test:exprt:admin` runs only the admin test.
 
 ---
 
@@ -227,7 +245,7 @@ A read-only check of every EXPRT page. It logs in once (choosing the company) an
 | TC-CHECK-003 | Verify able to view the Licences listing | `@check` | **Labour Licence** opens Licences with its status filters (All, Pending Action, In Progress, Approved, Rejected), Filter, Sort by Date, Search and its number of results. |
 | TC-CHECK-004 | Verify able to view Roles & Permissions | `@check` | **Settings** opens Roles & Permissions with Roles Management, Permissions Management, the company roles (Company Admin and so on) and the System Users table. Nothing is changed. |
 | TC-CHECK-005 | Verify able to open an application | `@check` | Clicking the first application that is not a draft opens Application Details with its number, status and sections 01 to 04 (a draft opens its form). Nothing is changed. |
-| TC-CHECK-006 | Verify able to open a labour licence | `@check` | Clicking the first licence opens it. **Skipped** when the company has no licence (the demo company has none yet), so this check has not run on demo. |
+| TC-CHECK-006 | Verify able to open a labour licence | `@check` | Clicking the first licence card opens Labour Licence Details (`/license_applications/view/?id=`) with "Labour Licence (number)", for example `9UT6S5-JWO-01`. **Skipped** when the company has no licence. Licence cards are built differently from application cards (see `LICENCE_CARD` in `helpers/exprt-cleanup.js`). |
 | TC-CHECK-007 | Verify able to open a New Application draft and delete it | `@check` | "+" offers New and Renew Application. New Application > Employment Pass (SELECT) > Proceed on Important Notes opens "Add New Application" with the application number. The draft is deleted afterwards (Delete, "Confirm Deletion", DELETE) and is no longer listed. |
 | TC-CHECK-008 | Verify able to open a Renew Application draft and delete it | `@check` | The same with Renew Application: the draft opens on "Add Renewal Application" and is deleted afterwards. |
 
@@ -250,7 +268,7 @@ Read-only checks of every list control. Filtering, sorting, search and pages hap
 | TC-LIST-009 | Verify able to sort Applications by date | `@check` `@smoke` | Sort by Date > Descending lists the newest date first, Ascending the oldest first. |
 | TC-LIST-010 | Verify able to change pages and rows per page | `@check` `@smoke` | Every page shows different applications and each application is on exactly one page; "<" is disabled on page 1 and ">" on the last; Rows per page 100 shows every application on one page. |
 | TC-LIST-011 | Verify able to search every application number | `@check` `@smoke` | Each application number on the list finds its card; lower case and the first 4 characters find it too; a number nobody has shows "No applications found"; clearing shows every application. |
-| TC-LIST-012 | Verify able to use status, Filter, Sort and Search on Licences | `@check` `@smoke` | The status counts add up to All; Filter offers Division, MSIC Code, Date Applied, Expatriate Name, Passport No. and NRIC Number (no Type); Sort offers Ascending and Descending; search works. The demo company has no licence yet, so the Licence filters are checked for their options only (a "Not checked" note in the report). |
+| TC-LIST-012 | Verify able to use status, Filter, Sort and Search on Licences | `@check` `@smoke` | Each status shows as many licence cards as its count, each with a status of that tab (a SUBMITTED licence is listed under In Progress), and the counts add up to All; Filter offers Division, MSIC Code, Date Applied, Expatriate Name, Passport No. and NRIC Number (no Type); Sort offers Ascending and Descending; search works. The Licence filters are checked for their options only, not their results. |
 
 ### `exprt-login-and-access.test.js` (`npm run test:exprt:login`)
 
@@ -266,52 +284,53 @@ The test stops straight away if `GMAIL_ADDRESS` or `COMPANY_NAME` is not set. Ch
 
 | ID | Test | Tag | Expected result |
 |----|------|-----|-----------------|
-| TC-AL-001 | Verify able to fill in and submit an AL application | `@autofill` | The employer logs in, opens EXPRT, and fills in every step of the AL application. Each step saves, and the application is submitted when `SUBMIT_APPLICATION=true`. |
+| TC-AL-001 | Verify able to submit a new EP application with 1 Specialist expatriate | `@autofill` `@smoke` | The employer logs in, opens EXPRT, and fills in every step of a new Employment Pass application with one Specialist worker. Every phase saves, and the application is submitted. |
 
-What it fills in:
+One test per entry in `APPLICATION_SCENARIOS` (see [Scenarios](#scenarios)). What it fills in:
 - Login with the OTP, then company and module selection
+- A check that every upload file is in `UPLOAD_DIR`
 - Corporate Details (pages 1 and 2)
-- Expatriate Workers: `EXPAT_COUNT` of them. Worker 1 uses `AL_EXPAT_TYPE`, later workers use `AL_EXPAT_TYPE_ADDITIONAL` (empty picks Cross-Posting or Others at random)
+- Expatriate Workers: one per entry in the scenario's `workers`, each with its category
   - The job position comes from HOR or MASCO at random (MASCO if there is no HOR listing)
   - Malaysian workers get State and NRIC; Date of Birth is filled from the NRIC
   - Names and home addresses match the nationality (Indonesia, India, Philippines and so on)
   - Employment history, 5 place-of-employment photos, and random qualification, marital status and gender
-- Renewals (`AL_APPLICATION_TYPE=renew`): Employment Pass is forced, the worker-type menu is skipped, and the Employment Pass History page and the extra renewal documents are filled in
-- Local Understudy Candidates: only for the **first** worker, when `ADD_LOCAL_CANDIDATES=true` (`CANDIDATE_COUNT` of them)
+- Renewals (`type: 'renew'`): Employment Pass is forced, the worker-type menu is skipped, and the Employment Pass History page and the extra renewal documents are filled in
+- Local Understudy Candidates: only for the **first** worker, `candidates` of them
 - Additional Attachments (including the Employee Transfer Letter for Cross-Posting workers)
 - Employer's Declaration with a drawn e-signature
-- Final Submit, only when `SUBMIT_APPLICATION=true`
+- Final Submit, when the scenario has `submit: true`
 
-The Application No. and ID are saved right after the application is created (so a failure later in the form still leaves usable data), and again at Submit.
+The test fails if any phase fails, or if the scenario submits and the application does not reach Submitted. The Application No. and ID are saved right after the application is created (so a failure later in the form still leaves usable data), and again at Submit.
 
 ### `exprt-admin-approval.test.js` (`npm run test:exprt:admin`)
 
 | ID | Test | Tag | Expected result |
 |----|------|-----|-----------------|
-| TC-ADMIN-001 | Verify able to approve an AL application through every officer stage and pay | `@admin` | Every REQUIRED officer reviews and accepts their stage, Promote Proforma skips the waiting period, and the employer pays through the FWTA Payment Portal until "Payment Successful". |
+| TC-ADMIN-001 | Verify able to approve an AL application through every officer stage and pay | `@admin` `@smoke` | Every REQUIRED officer recommends and accepts their stage, the State Secretary approves, Promote Proforma skips the waiting period, and the employer pays through the FWTA Payment Portal until "Payment Successful". |
 
-Before each stage the QA Tools API (`/qa/approval/waiting/{id}`) is asked which officer is REQUIRED, and the test logs in as that officer in a fresh browser. The stages, in order:
+One test per entry in `APPROVAL_SCENARIOS` (see [Scenarios](#scenarios)). It works on the application in `.test-state/last-application-id.json` (or `APPLICATION_ID` / `APPLICATION_REF_NO`). Before each stage the QA Tools API (`/qa/approval/waiting/{id}`) is asked which officer is REQUIRED, and the test logs in as that officer in a fresh browser. Right after Submit the API can take a while to name the first officer, so the test asks every 30 seconds for up to 15 minutes. After a stage is accepted the API can still name the previous officer for a moment, so the test asks again every 15 seconds for up to 3 minutes before it calls it "the same officer". The stages, in order:
 
 1. **JIMS (`jims_officer_expat`)**: Recommend or Not Recommend and Remarks, then Accept
 2. **JIMS HQ (`jims_hq_officer_expat`)**: the same, then Accept
 3. **ILMU Expat (`ilmu_officer_expat`)**: Remarks only, then Submit
-4. **JKLE (`ilmu_officer`)**: Site Inspection Required must be unticked before Recommend appears (`SITE_INSPECTION_REQUIRED`); Remarks and Application Remarks, then Submit. The "No Mandatory JKLE Agency Selected" pop-up is answered with `JKLE_AGENCY_CONFIRM`.
-5. **ILMU Director (`ilmu_dir`)**: Recommend or Not Recommend, Remarks, and DSS Review (`DSS_REVIEW`), then Review
-6. **DSS (`deputy_state_secretary_expat`)**: only when `DSS_REVIEW=mandatory`
-7. **State Secretary (`state_secretary`)**: Approve or Reject (`STATE_SECRETARY_DECISION`) and Remarks, then Submit
+4. **JKLE (`ilmu_officer`)**: Site Inspection Required must be unticked before Recommend appears (`approval.siteInspection`); Remarks and Application Remarks, then Submit. The "No Mandatory JKLE Agency Selected" pop-up is answered with `approval.jkleAgency`.
+5. **ILMU Director (`ilmu_dir`)**: Recommend or Not Recommend, Remarks, and DSS Review (`approval.dss`), then Review
+6. **DSS (`deputy_state_secretary_expat`)**: only when `approval.dss` is `'mandatory'`
+7. **State Secretary (`state_secretary`)**: Approve or Reject (`approval.stateSecretary`) and Remarks, then Submit
 
 After the State Secretary:
 - The proforma waiting period (normally more than 1 hour) is skipped with the QA Tools API `/qa/approval/promote_proforma/expat/{id}`.
-- The employer logs back in, searches for the application and clicks **Pay**. eWallet credits are used if `USE_EWALLET_CREDITS=true` and there is a balance.
+- The employer logs back in, searches for the application and clicks **Pay**. eWallet credits are used if `payment.ewallet` is `true` and there is a balance.
 - FWTA Payment Portal: Business is switched to Personal, Full Payment is ticked, bank **FPX Simulator**, Pay Now, the confirmation pop-up, then **Payment Successful** and **Return to Application Page**.
 
-With `ADMIN_ACCEPT_REVIEW=false` each stage stops after Save, so the review forms are filled in but the application does not move on.
+With `approval.accept: false` each stage stops after Save, so the review forms are filled in but the application does not move on. The test passes only when the application was promoted and paid.
 
 ### `exprt-evdr-submission.test.js` (`npm run test:exprt:evdr`)
 
 | ID | Test | Tag | Expected result |
 |----|------|-----|-----------------|
-| TC-EVDR-001 | Verify able to submit a worker through eVDR as the employer and the officer | `@evdr` | The employer adds the worker's Visa Form to the list and submits it with the declaration; the JIMS HQ officer then finds it on the EVDR tab and submits it. |
+| TC-EVDR-001 | Verify able to submit a worker through eVDR as the employer and the officer | `@evdr` `@smoke` | The employer adds the worker's Visa Form to the list and submits it with the declaration; the JIMS HQ officer then finds it on the EVDR tab and submits it. |
 
 Employer side:
 1. Logs in, opens the **eVDR** tile, then goes to the EXPAT page (the tile opens the NRE menu)
@@ -357,15 +376,19 @@ None recorded yet. When a test finds one, mark it with `test.fail(true, 'Known b
 | `npm run test:exprt:listing` | Runs `exprt-listing.test.js` only: TC-LIST-001 to 012 (statuses, every Filter item, combined filters, sort, pages, search, Licences). Read-only. About 2 minutes. |
 | `npm run test:exprt:listing:headed` | Same as above, with a visible browser |
 | `npm run test:exprt:headed` | Same as `npm run test:exprt`, with a visible browser |
-| `npm run test:exprt:end2end` | Everything in business order, in one run and one report: the health check, login, then the employer application, officer approval and payment, then eVDR. A test whose earlier test failed is not run. Demo only. |
+| `npm run test:exprt:smoke` | The read-only checks, then the happy path of each feature in business order (one report): login, TC-AL-001 (submit 1 new EP application, 1 Specialist worker), TC-ADMIN-001 (every officer stage, Promote Proforma, payment), then eVDR. Demo only. About 13 minutes. |
+| `npm run test:exprt:smoke:headed` | Same as above, with a visible browser |
+| `npm run test:exprt:end2end` | Every test and every scenario in business order, in one run and one report. If the health check fails, the rest is not run. Demo only. |
 | `npm run test:exprt:end2end:headed` | Same as `npm run test:exprt:end2end`, with a visible browser (the admin test opens one browser window per officer) |
 | `npm run test:exprt:login` | Runs `exprt-login-and-access.test.js`: SSO login with the OTP, choose the company, open EXPRT. Read-only. About 45 seconds. |
 | `npm run test:exprt:login:headed` | Same as above, with a visible browser |
 | `npm run test:exprt:login:smoke` | Same as `npm run test:exprt:login`: the login happy path has one test (`@smoke`) |
-| `npm run test:exprt:autofill` | Runs `exprt-al-autofill.test.js` only: the employer AL application. Submits only with `SUBMIT_APPLICATION=true`. |
+| `npm run test:exprt:autofill` | Runs `exprt-al-autofill.test.js` only: one employer AL application per scenario in `APPLICATION_SCENARIOS`. |
 | `npm run test:exprt:autofill:headed` | Same as above, with a visible browser |
-| `npm run test:exprt:admin` | Runs `exprt-admin-approval.test.js` only: every officer stage, Promote Proforma and the payment. Uses the last application from `.test-state/` or `APPLICATION_ID`. |
+| `npm run test:exprt:autofill:smoke` | The `@smoke` application scenario only (TC-AL-001) |
+| `npm run test:exprt:admin` | Runs `exprt-admin-approval.test.js` only: every officer stage, Promote Proforma and the payment, per scenario in `APPROVAL_SCENARIOS`. Uses the last application from `.test-state/` or `APPLICATION_ID`. |
 | `npm run test:exprt:admin:headed` | Same as above, with a visible browser |
+| `npm run test:exprt:admin:smoke` | The `@smoke` approval scenario only (TC-ADMIN-001) |
 | `npm run test:exprt:evdr` | Runs `exprt-evdr-submission.test.js` only: the eVDR submission on the employer and officer side. Needs an approved and paid application. |
 | `npm run test:exprt:evdr:headed` | Same as above, with a visible browser |
 | `npm run test:exprt:list` | Lists every test in `test-files/` without running them |
@@ -373,7 +396,7 @@ None recorded yet. When a test finds one, mark it with `test.fail(true, 'Known b
 | `npm run test:exprt:ui` | Opens Playwright's interactive UI runner |
 | `npm run report:exprt` | Opens the HTML report from the last run in your browser |
 
-Every `:headed` script is its base script plus `--headed`. The time limit is in `playwright.config.js` (10 minutes per test). The autofill test sets its own: 5 minutes plus 3 minutes per extra worker (`EXPAT_COUNT`), multiplied by `SLOW_NETWORK`.
+Every `:headed` script is its base script plus `--headed`. The time limits are in `playwright.config.js` (10 minutes per test, 30 minutes for the admin test, 20 seconds per action). The autofill test sets its own: 5 minutes plus 3 minutes per extra worker in the scenario, multiplied by `SLOW_NETWORK`.
 
 ---
 
@@ -388,6 +411,7 @@ Every command writes **one report** covering all the tests it ran. It is saved i
 | Command | Report |
 |---|---|
 | `npm run test:exprt` | `reports/test-exprt/<date_time>.html` (health check and lists: 20 tests) |
+| `npm run test:exprt:smoke` | `reports/test-exprt-smoke/<date_time>.html` |
 | `npm run test:exprt:listing` | `reports/test-exprt-listing/<date_time>.html` |
 | `npm run test:exprt:end2end` | `reports/test-exprt-end2end/<date_time>.html` (health check, lists, login, autofill, admin approval and eVDR: 24 tests) |
 | `npm run test:exprt:login` | `reports/test-exprt-login/<date_time>.html` |
@@ -449,10 +473,10 @@ Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
 ```
 
 **An upload fails or a file is not found**
-Every upload file is read from the folder of `PDF_UPLOAD_PATH`. Check that the path is right and that the folder has every file in [Upload files](#upload-files).
+Every upload file is read from `UPLOAD_DIR` (empty: `exprt-testfile/`). The first step of the autofill test names the missing files; put them in that folder, see [Upload files](#upload-files).
 
 **Admin test fails with "No officer with status REQUIRED found"**
-The application hasn't been submitted, has already passed every stage, or `APPLICATION_ID` / `.test-state/` points at an old application. Run `npm run test:exprt:autofill` with `SUBMIT_APPLICATION=true` for a new one, or check `APPLICATION_ID` and `APPLICATION_REF_NO` in `.env`.
+First check that `QA_TOOLS_BASE_URL` belongs to the same environment as `SSO_URL` (demo: `https://api-demo.e-vdr.com`); another environment's dashboard answers `[]`. Otherwise the application hasn't been submitted, has already passed every stage, or `APPLICATION_ID` / `.test-state/` points at an old application. Run `npm run test:exprt:autofill:smoke` for a new one, or check `APPLICATION_ID` and `APPLICATION_REF_NO` in `.env`.
 
 **Admin test throws "Same officer detected again after ACCEPT"**
 On purpose: the officer's action did not move the application to the next stage (the QA Tools API still names the same officer and role). That stage has to be settled before the application can go on.
@@ -461,7 +485,7 @@ On purpose: the officer's action did not move the application to the next stage 
 Handled: the test notices this address and goes to `/admin/applications/` itself.
 
 **eVDR test fails with "No Applications Found"**
-The application isn't approved and paid yet; eVDR only lists those. Run `npm run test:exprt:admin` with `ADMIN_ACCEPT_REVIEW=true` on it first, or set `APPLICATION_REF_NO` to one that is.
+The application isn't approved and paid yet; eVDR only lists those. Run `npm run test:exprt:admin:smoke` on it first, or set `APPLICATION_REF_NO` to one that is.
 
 **The page jumps back to the login in the middle of a test**
 The same account logged in somewhere else, which ends the older session. Stop any other run or manual login, then run again.
@@ -481,7 +505,7 @@ Google Cloud Console → APIs & Services → OAuth consent screen → Test users
 
 - `.env`, `credentials.json` and `token.json` are git-ignored. Never commit them.
 - `.test-state/` is git-ignored too: it is local run state.
-- The switches that commit real actions (`SUBMIT_APPLICATION`, `ADMIN_ACCEPT_REVIEW`) are only on when set to `true`.
+- Whether a scenario submits or accepts is part of the scenario (`application.submit`, `approval.accept` in `test-files/data/exprt-scenarios.js`), not a `.env` switch. The old `.env` switches (`AL_*`, `EXPAT_COUNT`, `SUBMIT_APPLICATION`, `ADMIN_*`, `DSS_REVIEW`, `PDF_UPLOAD_PATH` and so on) are no longer read; remove them from your `.env`.
 
 ---
 

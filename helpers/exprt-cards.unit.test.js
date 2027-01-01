@@ -86,3 +86,18 @@ test('finds the application number for an id in the list API answer', () => {
   assert.strictEqual(referenceForId(list, 'a0000000-0000-0000-0000-000000000000'), null);
   assert.strictEqual(referenceForId(null, 'x'), null);
 });
+
+test('reads the licence number and status from a licence card', () => {
+  const { licenceNumberFromCard, licenceStatusFromCard, licenceStatusInTab } = require('./exprt-cards');
+  const LICENCE = 'EP 9UT6S5-JWO-01 KUCHING Block B, Kuching Business Park, Petra Jaya District, 93000, KUCHING, KUCHING, SARAWAK SUBMITTED Sector Services Job Position Sales Manager Date Applied 2 January, 2027 Approval Letter 9UT6S5 Indonesia';
+  assert.strictEqual(licenceNumberFromCard(LICENCE), '9UT6S5-JWO-01');
+  assert.strictEqual(licenceStatusFromCard(LICENCE), 'SUBMITTED');
+  assert.strictEqual(licenceStatusFromCard(LICENCE.replace('SUBMITTED', 'APPROVED')), 'APPROVED');
+  assert.strictEqual(licenceNumberFromCard('No licence found'), null);
+  assert.strictEqual(licenceStatusFromCard('No licence found'), null);
+  assert.strictEqual(statusFromCard(LICENCE), null, 'the application reader does not fit licence cards');
+  assert.ok(licenceStatusInTab('SUBMITTED', 'In Progress'));
+  assert.ok(licenceStatusInTab('approved', 'Approved'));
+  assert.ok(!licenceStatusInTab('SUBMITTED', 'Approved'));
+  assert.ok(!licenceStatusInTab('SUBMITTED', 'Unknown tab'));
+});

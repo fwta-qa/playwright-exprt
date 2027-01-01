@@ -32,6 +32,9 @@ module.exports = defineConfig({
 
   use: {
     ...devices['Desktop Chrome'],
+    // A click or fill that can't happen (for example a pop-up left open over the form) fails after 20 s instead of
+    // waiting for the whole test time limit (same as HAVEN). Waits that give their own timeout keep it.
+    actionTimeout: 20000,
     screenshot: 'on', // screenshot at the end of every test, as evidence
     trace: 'retain-on-failure', // step-by-step replay for failed tests
     video: 'retain-on-failure',
@@ -63,17 +66,24 @@ module.exports = defineConfig({
       dependencies: ['check'],
       timeout: 120000,
     },
+    // The projects below change data. Each depends only on `check`, not on the one before it: a dependency
+    // ignores --grep, so with several autofill scenarios `test:exprt:smoke` would otherwise run all of them.
+    // With one worker the projects run in the order listed here, so admin approves the application autofill has
+    // just submitted, and eVDR submits its worker (same arrangement as HAVEN).
     {
-      // Employer: fills in (and with SUBMIT_APPLICATION=true submits) an AL application.
+      // Employer: fills in and submits an AL application, one test per scenario (test-files/data/exprt-scenarios.js).
       name: 'autofill',
       testMatch: /exprt-al-autofill\.test\.js$/,
-      dependencies: ['login'],
+      dependencies: ['check'],
     },
     {
-      // Officers approve the application stage by stage, then the employer pays.
+      // Officers approve the application stage by stage, then the employer pays. One test per approval scenario.
       name: 'admin',
       testMatch: /exprt-admin-approval\.test\.js$/,
-      dependencies: ['autofill'],
+      dependencies: ['check'],
+      // Up to 15 minutes waiting for the first officer to be assigned, then seven officer stages, each with its
+      // own login, plus the payment.
+      timeout: 1800000,
       // Each stage opens a browser session per officer. Stitching their traces together breaks and makes very
       // large files (same as HAVEN), so this test keeps only the screenshots it attaches at every stage.
       use: { trace: 'off', video: 'off' },
@@ -82,7 +92,7 @@ module.exports = defineConfig({
       // eVDR: the employer submits the worker, then the JIMS HQ officer submits it.
       name: 'evdr',
       testMatch: /exprt-evdr-submission\.test\.js$/,
-      dependencies: ['admin'],
+      dependencies: ['check'],
       use: { trace: 'off', video: 'off' },
     },
   ],

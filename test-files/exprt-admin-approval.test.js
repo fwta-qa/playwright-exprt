@@ -20,6 +20,50 @@ const path = require('path');
 const { adminLoginFlow, fullLoginFlow, getLatestOpenPage, waitForUrlOrRefresh } = require('../helpers/login-helpers');
 const { getApprovingOfficer, promoteProforma } = require('../helpers/qa-api-helpers');
 const { testCase, recordTestData, attachScreenshot } = require('../helpers/test-case');
+const { APPROVAL_SCENARIOS, describeApproval } = require('./data/exprt-scenarios');
+
+// After Submit, demo takes some minutes to assign the first officer: until then the QA Tools API answers [].
+const FIRST_OFFICER_WAIT_MS = 15 * 60 * 1000;
+const FIRST_OFFICER_POLL_MS = 30 * 1000;
+
+async function waitForFirstOfficer(request, applicationId) {
+  const started = Date.now();
+  let lastError;
+  for (let attempt = 1; Date.now() - started < FIRST_OFFICER_WAIT_MS; attempt++) {
+    try {
+      const officer = await getApprovingOfficer(request, applicationId);
+      const waited = Math.round((Date.now() - started) / 1000);
+      console.log(`✅ First officer assigned after ${waited}s (attempt ${attempt}).`);
+      test.info().annotations.push({ type: 'Waited for the first officer', description: `${waited}s` });
+      return officer;
+    } catch (e) {
+      lastError = e;
+      console.log(`⏳ [attempt ${attempt}] No officer assigned yet (${e.message.slice(0, 120)}). Asking again in ${FIRST_OFFICER_POLL_MS / 1000}s...`);
+      await new Promise(resolve => setTimeout(resolve, FIRST_OFFICER_POLL_MS));
+    }
+  }
+  throw new Error(`No officer was assigned within ${FIRST_OFFICER_WAIT_MS / 60000} minutes. Last answer: ${lastError?.message}`);
+}
+
+// After a stage is accepted, the QA Tools API can still name the same officer for a short while before it shows
+// the next stage (seen on demo: stage 200 JIMS -> 225 JIMS HQ). Ask again until the officer or stage changes.
+// Returns the next officer, the same officer if nothing changed in time (the caller then fails), or throws when
+// nobody is REQUIRED any more (the end of the chain).
+const NEXT_OFFICER_WAIT_MS = 3 * 60 * 1000;
+const NEXT_OFFICER_POLL_MS = 15 * 1000;
+
+async function waitForNextOfficer(request, applicationId, previous) {
+  const started = Date.now();
+  let officer = await getApprovingOfficer(request, applicationId);
+  const same = o => o.email === previous.email && o.role === previous.role && o.statusCode === previous.statusCode;
+  while (same(officer) && Date.now() - started < NEXT_OFFICER_WAIT_MS) {
+    console.log(`⏳ The QA Tools API still names ${officer.email} (${officer.statusCode}). Asking again in ${NEXT_OFFICER_POLL_MS / 1000}s...`);
+    await new Promise(resolve => setTimeout(resolve, NEXT_OFFICER_POLL_MS));
+    officer = await getApprovingOfficer(request, applicationId);
+  }
+  if (!same(officer)) console.log(`✅ Next stage after ${Math.round((Date.now() - started) / 1000)}s: ${officer.statusCode} ${officer.email}`);
+  return officer;
+}
 
 const LAST_ID_PATH = path.resolve(__dirname, '..', '.test-state', 'last-application-id.json');
 
@@ -237,7 +281,7 @@ async function loginAndOpenApplication(page, officerEmail, referenceNo) {
  * "Site Inspection Required" checkbox + a second "Application Remarks"
  * field), then clicks SAVE per employee.
  */
-async function reviewAllEmployees(adminPage, { skipRecommendation, isJkle, isIlmuDir, isStateSecretary, stageLabel }) {
+async function reviewAllEmployees(adminPage, { skipRecommendation, isJkle, isIlmuDir, isStateSecretary, stageLabel, approval }) {
   let totalEmployees = 1;
   try {
     const totalEmployeesValue = adminPage.locator('text=Total Employees').first().locator('xpath=following::*[1]');
@@ -249,7 +293,7 @@ async function reviewAllEmployees(adminPage, { skipRecommendation, isJkle, isIlm
   }
   console.log(`👥 Total Employees on this application: ${totalEmployees}`);
 
-  const recommendationMode = (process.env.ADMIN_RECOMMENDATION || 'recommend').trim().toLowerCase();
+  const recommendationMode = approval.recommendation;
   const decideRecommendation = () => {
     if (recommendationMode === 'not_recommend') return false;
     if (recommendationMode === 'random') return Math.random() < 0.5;
@@ -260,7 +304,7 @@ async function reviewAllEmployees(adminPage, { skipRecommendation, isJkle, isIlm
   // "Approve" / "Reject" instead of "Recommend" / "Not Recommend", and the
   // decision is controlled by its own dedicated ENV var since this is the
   // final, most consequential decision in the whole chain.
-  const stateSecretaryMode = (process.env.STATE_SECRETARY_DECISION || 'approve').trim().toLowerCase();
+  const stateSecretaryMode = approval.stateSecretary;
   const decideStateSecretary = () => {
     if (stateSecretaryMode === 'reject') return false;
     if (stateSecretaryMode === 'random') return Math.random() < 0.5;
@@ -300,7 +344,7 @@ async function reviewAllEmployees(adminPage, { skipRecommendation, isJkle, isIlm
         // already the default state. NOTE: leaving it checked means the
         // Recommend/Not Recommend control stays hidden and skipRecommendation
         // effectively applies for this run, since there's nothing to click.
-        const siteInspectionEnabled = (process.env.SITE_INSPECTION_REQUIRED || 'false').trim().toLowerCase() === 'true';
+        const siteInspectionEnabled = approval.siteInspection;
         const siteInspectionCheckbox = adminPage.locator('input[type="checkbox"]')
           .filter({ has: adminPage.locator('xpath=following-sibling::*[contains(., "Site Inspection")] | ancestor::label[contains(., "Site Inspection")]') })
           .first()
@@ -328,7 +372,7 @@ async function reviewAllEmployees(adminPage, { skipRecommendation, isJkle, isIlm
       // checkbox above was left CHECKED (SITE_INSPECTION_REQUIRED=true) —
       // in that state the control isn't rendered at all, so there'd be
       // nothing to click.
-      const siteInspectionLeftChecked = isJkle && (process.env.SITE_INSPECTION_REQUIRED || 'false').trim().toLowerCase() === 'true';
+      const siteInspectionLeftChecked = isJkle && approval.siteInspection;
       const shouldSkipRecommendation = skipRecommendation || siteInspectionLeftChecked;
 
       let shouldRecommend = true;
@@ -467,7 +511,7 @@ async function reviewAllEmployees(adminPage, { skipRecommendation, isJkle, isIlm
       // "Mandatory" when DSS_REVIEW=mandatory is explicitly set.
       let dssReviewChoice = null;
       if (isIlmuDir) {
-        const dssMode = (process.env.DSS_REVIEW || 'optional').trim().toLowerCase();
+        const dssMode = approval.dss;
         dssReviewChoice = dssMode === 'mandatory' ? 'Mandatory' : 'Optional';
 
         const dssRadio = adminPage.locator('input[type="radio"]')
@@ -508,7 +552,7 @@ async function reviewAllEmployees(adminPage, { skipRecommendation, isJkle, isIlm
       // persist everything in a single action instead. Only click SAVE
       // when we're NOT proceeding to Accept — i.e. this run is meant to
       // stop after recording the review as a draft.
-      const willAccept = process.env.ADMIN_ACCEPT_REVIEW === 'true';
+      const willAccept = approval.accept;
       if (willAccept) {
         console.log('ℹ️ ADMIN_ACCEPT_REVIEW=true — skipping "SAVE" click; the final ACCEPT/SUBMIT click will persist this review directly.');
       } else {
@@ -559,8 +603,8 @@ async function reviewAllEmployees(adminPage, { skipRecommendation, isJkle, isIlm
  * agency was assigned. JKLE_AGENCY_CONFIRM (env) decides whether to click
  * "Confirm" (proceed without assigning one) or "Cancel" if that dialog shows.
  */
-async function clickFinalAction(adminPage, { buttonLabel, stageLabel, isJkle }) {
-  const shouldAdvance = process.env.ADMIN_ACCEPT_REVIEW === 'true';
+async function clickFinalAction(adminPage, { buttonLabel, stageLabel, isJkle, approval }) {
+  const shouldAdvance = approval.accept;
   const candidates = Array.isArray(buttonLabel) ? buttonLabel : [buttonLabel];
 
   if (!shouldAdvance) {
@@ -571,7 +615,7 @@ async function clickFinalAction(adminPage, { buttonLabel, stageLabel, isJkle }) 
   for (const label of candidates) {
     try {
       const actionBtn = adminPage.getByRole('button', { name: new RegExp(`^${label}$`, 'i') }).first();
-      const visible = await actionBtn.isVisible({ timeout: 4000 }).catch(() => false);
+      const visible = await actionBtn.waitFor({ state: 'visible', timeout: 4000 }).then(() => true, () => false).catch(() => false);
       if (!visible) continue;
 
       console.log(`\n🚀 ADMIN_ACCEPT_REVIEW=true — clicking final "${label}" button for ${stageLabel}...`);
@@ -582,14 +626,14 @@ async function clickFinalAction(adminPage, { buttonLabel, stageLabel, isJkle }) 
       // ── JKLE-only: "No Mandatory JKLE Agency Selected" confirmation ──────
       if (isJkle) {
         const jkleAgencyPopup = adminPage.locator('text=No Mandatory JKLE Agency Selected').first();
-        const jkleAgencyPopupVisible = await jkleAgencyPopup.isVisible({ timeout: 5000 }).catch(() => false);
+        const jkleAgencyPopupVisible = await jkleAgencyPopup.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false).catch(() => false);
 
         if (jkleAgencyPopupVisible) {
           console.log('📋 "No Mandatory JKLE Agency Selected" popup detected.');
           await attachScreenshot(adminPage, `admin-${stageLabel}-jkle-agency-popup`);
 
-          const decision = (process.env.JKLE_AGENCY_CONFIRM || 'confirm').trim().toLowerCase() === 'cancel' ? 'Cancel' : 'Confirm';
-          console.log(`🎯 Decision (JKLE_AGENCY_CONFIRM="${process.env.JKLE_AGENCY_CONFIRM || 'confirm'}"): ${decision}`);
+          const decision = approval.jkleAgency === 'cancel' ? 'Cancel' : 'Confirm';
+          console.log(`🎯 Decision (scenario jkleAgency="${approval.jkleAgency}"): ${decision}`);
 
           const decisionBtn = adminPage.getByRole('button', { name: new RegExp(`^${decision}$`, 'i') }).first();
           await decisionBtn.waitFor({ state: 'visible', timeout: 5000 });
@@ -619,12 +663,14 @@ async function clickFinalAction(adminPage, { buttonLabel, stageLabel, isJkle }) 
 }
 
 test.describe('Officer approval and payment', () => {
+  // One test per scenario in test-files/data/exprt-scenarios.js.
+  for (const scenario of APPROVAL_SCENARIOS) {
 
   test(
-    'TC-ADMIN-001: Verify able to approve an AL application through every officer stage and pay',
+    `${scenario.id}: ${scenario.title}`,
     testCase({
-      tag: '@admin',
-      data: 'Last submitted application (.test-state) or APPLICATION_ID / APPLICATION_REF_NO; REQUIRED officer per stage from the QA Tools API',
+      tag: scenario.tags,
+      data: `${describeApproval(scenario.approval, scenario.payment)}; the last submitted application (.test-state) or APPLICATION_ID / APPLICATION_REF_NO; REQUIRED officer per stage from the QA Tools API`,
       actions: [
         'Ask the QA Tools API which officer is REQUIRED for the application.',
         'Log in as that officer, open Genesis > applications and open the application.',
@@ -636,8 +682,8 @@ test.describe('Officer approval and payment', () => {
       ],
       expected: 'Each stage hands the application to the next officer; after the State Secretary it is approved and the payment succeeds',
       scenario:
-        'Stages: JIMS, JIMS HQ, ILMU Expat, JKLE, ILMU Director, DSS (only with DSS_REVIEW=mandatory), State Secretary. ' +
-        'With ADMIN_ACCEPT_REVIEW=false each stage only saves and the run stops after the first stage.',
+        'Stages: JIMS, JIMS HQ, ILMU Expat, JKLE, ILMU Director, DSS (only when the scenario makes DSS Review mandatory), State Secretary. ' +
+        'A scenario with accept: false only saves each stage, and the run stops after the first stage.',
     }),
     async ({ browser, request }) => {
     const { applicationId, referenceNo } = resolveApplicationIdentifiers();
@@ -646,6 +692,8 @@ test.describe('Officer approval and payment', () => {
       console.log(`🔖 Application Reference No. (used on the govt admin side to locate this application): ${referenceNo}`);
     }
 
+    // What the chain reached, checked at the end (the steps below log problems instead of failing).
+    const outcome = { promoted: false, paid: false };
     const stageResults = [];
     let stage = 0;
     let previousOfficer = null;
@@ -656,7 +704,12 @@ test.describe('Officer approval and payment', () => {
 
       console.log(`\n🔎 [Stage ${stage}] Looking up approving officer for application ${applicationId}...`);
       try {
-        currentOfficer = await getApprovingOfficer(request, applicationId);
+        // Demo assigns the first officer some minutes after Submit (the QA API answers [] until then), so the
+        // first stage asks every 30 s for up to FIRST_OFFICER_WAIT_MS. Later stages are assigned straight away.
+        // After a stage, the API can name the same officer for a short while before it moves on, so ask until it changes.
+        currentOfficer = stage === 1
+          ? await test.step('Wait for the first officer to be assigned (QA Tools API)', () => waitForFirstOfficer(request, applicationId))
+          : await waitForNextOfficer(request, applicationId, previousOfficer);
       } catch (e) {
         console.log(`ℹ️ No officer currently waiting on this application (or lookup failed): ${e.message}`);
         console.log('🏁 Stopping the approval chain here.');
@@ -676,7 +729,8 @@ test.describe('Officer approval and payment', () => {
       // officer/role as the previous stage, the current officer has not
       // actually settled this application yet — this is a hard error, not
       // something to retry or work around.
-      if (previousOfficer && currentOfficer.email === previousOfficer.email && currentOfficer.role === previousOfficer.role) {
+      if (previousOfficer && currentOfficer.email === previousOfficer.email && currentOfficer.role === previousOfficer.role &&
+          currentOfficer.statusCode === previousOfficer.statusCode) {
         throw new Error(
           `Same officer detected again after ACCEPT: ${currentOfficer.email} (${currentOfficer.role}). ` +
           `The application was not handed off to the next officer — it must be settled by the current officer first.`
@@ -738,16 +792,17 @@ test.describe('Officer approval and payment', () => {
             // DSS is assumed to also use Recommend/Not Recommend + Remarks,
             // same as the JIMS stages, until confirmed otherwise. State
             // Secretary is the final stage and uses Approve/Reject wording
-            // with its own dedicated STATE_SECRETARY_DECISION env var.
+            // with its own scenario choice (approval.stateSecretary).
             skipRecommendation: ilmuExpatStage,
             isJkle: jkleStage,
             isIlmuDir: ilmuDirStage,
             isStateSecretary: stateSecretaryStage,
             stageLabel,
+            approval: scenario.approval,
           });
           employeeReviews = reviewResult.employeeReviews;
 
-          stageAdvanced = await clickFinalAction(adminPage, { buttonLabel: finalButtonLabel, stageLabel, isJkle: jkleStage });
+          stageAdvanced = await clickFinalAction(adminPage, { buttonLabel: finalButtonLabel, stageLabel, isJkle: jkleStage, approval: scenario.approval });
         });
       } finally {
         await stageContext.close().catch(() => { });
@@ -789,6 +844,7 @@ test.describe('Officer approval and payment', () => {
           console.log(`\n⏩ Bypassing proforma waiting period for application ${applicationId}...`);
           const promoteResult = await promoteProforma(request, applicationId);
           console.log(`✅ Proforma bypassed (HTTP ${promoteResult.status}).`);
+          outcome.promoted = true;
           test.info().annotations.push({ type: 'Promote Proforma', description: `HTTP ${promoteResult.status}` });
         } catch (e) {
           console.log(`⚠️ Could not bypass proforma waiting period: ${e.message}`);
@@ -819,7 +875,7 @@ test.describe('Officer approval and payment', () => {
 
               // ── Click "PAY" on the approved application's card ──────────
               const payBtn = exprtPage.getByRole('button', { name: /^Pay$/i }).first();
-              const payVisible = await payBtn.isVisible({ timeout: 8000 }).catch(() => false);
+              const payVisible = await payBtn.waitFor({ state: 'visible', timeout: 8000 }).then(() => true, () => false).catch(() => false);
 
               if (!payVisible) {
                 console.log('⚠️ "Pay" button not visible — application may not be approved yet, or proforma bypass did not complete in time.');
@@ -830,6 +886,10 @@ test.describe('Officer approval and payment', () => {
               await payBtn.click();
               console.log('✅ Clicked "Pay" button.');
               await exprtPage.waitForLoadState('networkidle').catch(() => { });
+              // The Expat Payment page shows "Loading payment details..." first, sometimes for many seconds.
+              await exprtPage.getByText('Loading payment details...').first()
+                .waitFor({ state: 'hidden', timeout: 60000 })
+                .catch(() => console.log('⚠️ "Loading payment details..." was still shown after 60 s.'));
               await exprtPage.waitForTimeout(1500);
               await attachScreenshot(exprtPage, 'employer-payment-process');
 
@@ -851,11 +911,11 @@ test.describe('Officer approval and payment', () => {
               if (creditBalance > 0) {
                 // USE_EWALLET_CREDITS controls whether to apply available
                 // eWallet credit toward this payment.
-                const useEwalletCredits = (process.env.USE_EWALLET_CREDITS || 'false').trim().toLowerCase() === 'true';
+                const useEwalletCredits = scenario.payment.ewallet;
                 console.log(`🎯 Decision (USE_EWALLET_CREDITS="${useEwalletCredits}"): ${useEwalletCredits ? 'Apply eWallet Credits' : 'Skip eWallet Credits'}`);
 
                 const applyCreditsBtn = exprtPage.getByRole('button', { name: /apply\s*ewallet\s*credits?/i }).first();
-                const applyCreditsVisible = await applyCreditsBtn.isVisible({ timeout: 5000 }).catch(() => false);
+                const applyCreditsVisible = await applyCreditsBtn.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false).catch(() => false);
 
                 if (useEwalletCredits && applyCreditsVisible) {
                   await applyCreditsBtn.click();
@@ -872,7 +932,8 @@ test.describe('Officer approval and payment', () => {
 
               // ── Click "Proceed Payment" ──────────────────────────────────
               const proceedBtn = exprtPage.getByRole('button', { name: /proceed\s*payment/i }).first();
-              const proceedVisible = await proceedBtn.isVisible({ timeout: 8000 }).catch(() => false);
+              // isVisible() does not wait (its timeout is ignored), so wait for the button explicitly.
+              const proceedVisible = await proceedBtn.waitFor({ state: 'visible', timeout: 30000 }).then(() => true).catch(() => false);
 
               if (!proceedVisible) {
                 console.log('⚠️ "Proceed Payment" button not found/visible — could not complete payment.');
@@ -898,7 +959,7 @@ test.describe('Officer approval and payment', () => {
               const personalTab = paymentPage.locator('button, [role="tab"], a, div')
                 .filter({ hasText: /^Personal$/i })
                 .first();
-              const personalVisible = await personalTab.isVisible({ timeout: 8000 }).catch(() => false);
+              const personalVisible = await personalTab.waitFor({ state: 'visible', timeout: 8000 }).then(() => true, () => false).catch(() => false);
               if (personalVisible) {
                 await personalTab.click();
                 console.log('✅ Switched transaction type to "Personal".');
@@ -910,7 +971,7 @@ test.describe('Officer approval and payment', () => {
               // ── Step 2: Ensure "Full Payment" checkbox is checked ───────────
               const fullPaymentCheckbox = paymentPage.getByRole('checkbox', { name: /full\s*payment/i }).first()
                 .or(paymentPage.locator('label:has-text("Full Payment") input[type="checkbox"]').first());
-              const fullPaymentVisible = await fullPaymentCheckbox.isVisible({ timeout: 5000 }).catch(() => false);
+              const fullPaymentVisible = await fullPaymentCheckbox.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false).catch(() => false);
               if (fullPaymentVisible) {
                 const alreadyChecked = await fullPaymentCheckbox.isChecked().catch(() => false);
                 if (!alreadyChecked) {
@@ -930,7 +991,7 @@ test.describe('Officer approval and payment', () => {
               const bankSelect = paymentPage.locator('select#bank').first()
                 .or(paymentPage.getByRole('combobox').filter({ has: paymentPage.locator('option:has-text("FPX Simulator")') }).first());
 
-              const bankSelectVisible = await bankSelect.isVisible({ timeout: 8000 }).catch(() => false);
+              const bankSelectVisible = await bankSelect.waitFor({ state: 'visible', timeout: 8000 }).then(() => true, () => false).catch(() => false);
               if (bankSelectVisible) {
                 await bankSelect.selectOption({ label: 'FPX Simulator' }).catch(async () => {
                   // Fallback to matching by value in case the label text changes.
@@ -946,7 +1007,7 @@ test.describe('Officer approval and payment', () => {
 
               // ── Step 4: Click "Pay Now" ──────────────────────────────────────
               const payNowBtn = paymentPage.getByRole('button', { name: /^Pay Now$/i }).first();
-              const payNowVisible = await payNowBtn.isVisible({ timeout: 8000 }).catch(() => false);
+              const payNowVisible = await payNowBtn.waitFor({ state: 'visible', timeout: 8000 }).then(() => true, () => false).catch(() => false);
               if (!payNowVisible) {
                 console.log('⚠️ "Pay Now" button not found/visible — could not proceed with payment.');
                 return;
@@ -957,7 +1018,7 @@ test.describe('Officer approval and payment', () => {
 
               // ── "Confirm Payment Details" popup -> click "PROCEED" ──────────
               const confirmPopup = paymentPage.locator('text=Confirm Payment Details').first();
-              const confirmPopupVisible = await confirmPopup.isVisible({ timeout: 8000 }).catch(() => false);
+              const confirmPopupVisible = await confirmPopup.waitFor({ state: 'visible', timeout: 8000 }).then(() => true, () => false).catch(() => false);
               if (confirmPopupVisible) {
                 console.log('📋 "Confirm Payment Details" popup detected.');
                 await attachScreenshot(paymentPage, 'employer-confirm-payment-popup');
@@ -979,10 +1040,11 @@ test.describe('Officer approval and payment', () => {
               // <button> — getByRole('button', ...) never matched it.
               const paymentSuccessfulBtn = paymentPage.getByRole('link', { name: /payment\s*successful/i }).first()
                 .or(paymentPage.locator('a:has-text("Payment Successful")').first());
-              const paymentSuccessfulVisible = await paymentSuccessfulBtn.isVisible({ timeout: 10000 }).catch(() => false);
+              const paymentSuccessfulVisible = await paymentSuccessfulBtn.waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false).catch(() => false);
               if (paymentSuccessfulVisible) {
                 await paymentSuccessfulBtn.click();
                 console.log('✅ Clicked "Payment Successful".');
+                outcome.paid = true;
                 await paymentPage.waitForLoadState('networkidle').catch(() => { });
                 await paymentPage.waitForTimeout(2000);
                 await attachScreenshot(paymentPage, 'employer-payment-successful');
@@ -995,7 +1057,7 @@ test.describe('Officer approval and payment', () => {
               // Also an <a href="https://.../redirect"> link, not a <button>.
               const returnBtn = paymentPage.getByRole('link', { name: /return\s*to\s*application\s*page/i }).first()
                 .or(paymentPage.locator('a:has-text("Return to Application Page")').first());
-              const returnVisible = await returnBtn.isVisible({ timeout: 10000 }).catch(() => false);
+              const returnVisible = await returnBtn.waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false).catch(() => false);
               if (returnVisible) {
                 await returnBtn.click();
                 console.log('✅ Clicked "Return to Application Page".');
@@ -1046,6 +1108,17 @@ test.describe('Officer approval and payment', () => {
     console.log(JSON.stringify(stageResults.map(s => ({
       stage: s.stage, role: s.role, email: s.email, advanced: s.advanced,
     })), null, 2));
-  });
 
+    if (scenario.approval.accept) {
+      await test.step('Verify the application went through every stage and was paid', async () => {
+        const chain = stageResults.map(s => `${s.stage} ${s.role} ${s.advanced ? 'accepted' : 'not advanced'}`).join('; ');
+        expect(stageResults.length, 'No officer was REQUIRED for the application: is it submitted?').toBeGreaterThan(0);
+        expect(stageResults.every(s => s.advanced), `A stage was not accepted: ${chain}`).toBe(true);
+        expect(stageResults[stageResults.length - 1].stateSecretaryStage, `The chain did not reach the State Secretary: ${chain}`).toBe(true);
+        expect(outcome.promoted, 'Promote Proforma did not succeed').toBe(true);
+        if (scenario.approval.stateSecretary === 'approve') expect(outcome.paid, 'The payment did not reach "Payment Successful"').toBe(true);
+      });
+    }
+  });
+  }
 });

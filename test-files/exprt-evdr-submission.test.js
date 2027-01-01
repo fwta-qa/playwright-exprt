@@ -86,7 +86,8 @@ function getSearchInput(page) {
 /** Fills the first plain <input> that follows a given <label> text. */
 async function fillFieldByLabel(page, labelText, value, { timeout = 8000 } = {}) {
   const field = page.locator('label:has-text("' + labelText + '")').locator('xpath=following::input[1]');
-  const visible = await field.isVisible({ timeout }).catch(() => false);
+  // isVisible() does not wait (its timeout is ignored), so wait for the field explicitly.
+  const visible = await field.waitFor({ state: 'visible', timeout }).then(() => true, () => false);
   if (!visible) {
     console.log(`  ⚠️ "${labelText}" field not found/visible — skipping.`);
     return false;
@@ -109,7 +110,7 @@ test.describe('eVDR submission', () => {
   test(
     'TC-EVDR-001: Verify able to submit a worker through eVDR as the employer and the officer',
     testCase({
-      tag: '@evdr',
+      tag: ['@evdr', '@smoke'],
       data: 'An approved and paid application (.test-state or APPLICATION_REF_NO); Entry Point LTA KUCHING; random visa and BPP details',
       actions: [
         'Log in as the employer, open eVDR and go to the EXPAT page.',
@@ -129,6 +130,8 @@ test.describe('eVDR submission', () => {
     recordTestData('Application reference', referenceNo);
     let evdrApplicationId = null; // captured once the Visa Form page loads
     let evdrPage, employeeCards, chosenIndex, cardCount, isMalaysianWorker;
+    // What the flow reached, checked at the end (the steps below log problems instead of failing).
+    const outcome = { declarationConfirmed: false, officerSubmitted: false };
 
     await test.step('Employer: log in and open eVDR (EXPAT)', async () => {
       await loginAndNavigate(page);
@@ -162,7 +165,7 @@ test.describe('eVDR submission', () => {
       await evdrPage.waitForTimeout(1500);
       await attachScreenshot(evdrPage, 'evdr-search-result');
 
-      const matchFound = await evdrPage.locator(`text=${referenceNo}`).first().isVisible({ timeout: 8000 }).catch(() => false);
+      const matchFound = await evdrPage.locator(`text=${referenceNo}`).first().waitFor({ state: 'visible', timeout: 8000 }).then(() => true, () => false).catch(() => false);
       expect(matchFound, `Expected "${referenceNo}" to appear on the eVDR search results page`).toBeTruthy();
 
       // One AL application can register several expat workers, but eVDR
@@ -170,8 +173,12 @@ test.describe('eVDR submission', () => {
       // no. Anchor on "Employee Name" and walk up to the ancestor that
       // also contains "Person-in-Charge Details" to get exactly one match
       // per real card (a plain hasText filter over-matches nested wrapper divs).
+      // Only the cards of THIS application: the search narrows the list a moment after Enter (about 1.5 s on
+      // demo), and until then every worker of the company is listed. Each card shows its "Approval Letter Number".
       employeeCards = evdrPage.locator('text=Employee Name')
-        .locator('xpath=ancestor::*[.//text()[contains(., "Person-in-Charge Details")]][1]');
+        .locator('xpath=ancestor::*[.//text()[contains(., "Person-in-Charge Details")]][1]')
+        .filter({ has: evdrPage.getByText(referenceNo, { exact: true }) });
+      await employeeCards.first().waitFor({ state: 'visible', timeout: 15000 }).catch(() => { });
       cardCount = await employeeCards.count();
       console.log(`👥 ${cardCount} worker card(s) found under "${referenceNo}".`);
       if (cardCount === 0) {
@@ -186,7 +193,7 @@ test.describe('eVDR submission', () => {
       for (let i = 0; i < cardCount; i++) {
         const hasWarning = await employeeCards.nth(i)
           .locator('text=Please complete the Person-in-Charge details')
-          .isVisible({ timeout: 2000 }).catch(() => false);
+          .waitFor({ state: 'visible', timeout: 2000 }).then(() => true, () => false).catch(() => false);
         if (hasWarning) incompleteIndexes.push(i);
       }
       console.log(`📋 ${incompleteIndexes.length}/${cardCount} card(s) still need Person-in-Charge details.`);
@@ -230,7 +237,7 @@ test.describe('eVDR submission', () => {
         }
         console.warn(`⚠️ [Attempt ${attempt}/3] Card not visible — re-searching for "${referenceNo}"...`);
         const retrySearch = getSearchInput(evdrPage);
-        if (await retrySearch.isVisible({ timeout: 5000 }).catch(() => false)) {
+        if (await retrySearch.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false).catch(() => false)) {
           await retrySearch.fill(referenceNo);
           await retrySearch.press('Enter');
         } else {
@@ -323,6 +330,7 @@ test.describe('eVDR submission', () => {
       await submitDeclarationBtn.waitFor({ state: 'visible', timeout: 8000 });
       await submitDeclarationBtn.click();
       console.log('✅ Confirmed declaration.');
+      outcome.declarationConfirmed = true;
 
       await evdrPage.waitForLoadState('networkidle').catch(() => { });
       await evdrPage.waitForTimeout(1500);
@@ -375,7 +383,8 @@ test.describe('eVDR submission', () => {
         await loggedInPage.waitForTimeout(1500);
         await attachScreenshot(loggedInPage, 'evdr-admin-tab');
 
-        await submitEvdrAsAdmin(loggedInPage, referenceNo);
+        // Returns true only when Submit was clicked (it logs and returns early when no card matches).
+        outcome.officerSubmitted = (await submitEvdrAsAdmin(loggedInPage, referenceNo)) === true;
 
         await test.info().attach('evdr-approving-officer.json', {
           body: JSON.stringify({ evdrApplicationId: resolvedEvdrId, referenceNo, officer }, null, 2),
@@ -384,6 +393,11 @@ test.describe('eVDR submission', () => {
       } finally {
         await adminContext.close().catch(() => { });
       }
+    });
+
+    await test.step('Verify the employer and the officer both submitted', async () => {
+      expect(outcome.declarationConfirmed, "The employer did not confirm the Employer's Declaration & Undertaking").toBe(true);
+      expect(outcome.officerSubmitted, 'The JIMS HQ officer did not submit the eVDR record').toBe(true);
     });
   });
 
@@ -406,7 +420,7 @@ async function fillPersonInChargeDetails(evdrPage, chosenCard) {
   await evdrPage.waitForTimeout(1500);
   await attachScreenshot(evdrPage, 'evdr-company-information-form');
 
-  const companyInfoVisible = await evdrPage.locator('text=Company Information').first().isVisible({ timeout: 8000 }).catch(() => false);
+  const companyInfoVisible = await evdrPage.locator('text=Company Information').first().waitFor({ state: 'visible', timeout: 8000 }).then(() => true, () => false).catch(() => false);
   expect(companyInfoVisible, '"Company Information" slider should open').toBeTruthy();
 
   console.log('📝 Filling Company Information...');
@@ -420,7 +434,7 @@ async function fillPersonInChargeDetails(evdrPage, chosenCard) {
   // "Visa Job Name" is a native <select> — random pick, excluding the
   // "SELECT A JOB" placeholder.
   const visaJobSelect = evdrPage.locator('select').filter({ has: evdrPage.locator('option:has-text("SELECT A JOB")') }).first();
-  if (await visaJobSelect.isVisible({ timeout: 8000 }).catch(() => false)) {
+  if (await visaJobSelect.waitFor({ state: 'visible', timeout: 8000 }).then(() => true, () => false).catch(() => false)) {
     const options = await visaJobSelect.locator('option').evaluateAll(
       (opts) => opts.map((o) => ({ value: o.value, label: o.textContent?.trim() || '' }))
     );
@@ -458,14 +472,14 @@ async function fillVisaForm(evdrPage, isMalaysianWorker) {
   const passportPath = path.join(pdfDir, 'passport.jpg');
   const certificatePath = path.join(pdfDir, 'certifcate.png');
 
-  await selectMuiDropdownByLabel(evdrPage, 'Entry Point', { matchLabel: /LTA\s*KUCHING/i });
+  await selectMuiDropdownByLabel(evdrPage, 'Entry Point', { matchLabel: /LTA\s*KUCHING/i, required: true });
 
   // Malaysian workers aren't entering on a foreign visa, so there's no
   // relevant embassy/branch to select.
   if (isMalaysianWorker) {
     console.log('  ⏭️ Skipping "Visa Branch" — worker is Malaysian.');
   } else {
-    await selectMuiDropdownByLabel(evdrPage, 'Visa Branch', { random: true });
+    await selectMuiDropdownByLabel(evdrPage, 'Visa Branch', { random: true, required: true });
   }
 
   // Date of Entry must be within the last 1 year (e.g. today 27/08/2026 ->
@@ -489,12 +503,16 @@ async function fillVisaForm(evdrPage, isMalaysianWorker) {
  * native <select> elements — click to open the popup listbox, then click
  * the matching or a random <li role="option">.
  */
-async function selectMuiDropdownByLabel(evdrPage, labelText, { matchLabel, random } = {}) {
+async function selectMuiDropdownByLabel(evdrPage, labelText, { matchLabel, random, required = false } = {}) {
+  // Either kind of MUI combobox: a select (<div role="combobox">, e.g. Entry Point) or a type-to-search box
+  // (<input role="combobox">, e.g. Visa Branch since v1.10).
   const combobox = evdrPage.locator('label').filter({ hasText: labelText }).first()
-    .locator('xpath=following::div[@role="combobox"][1]')
-    .or(evdrPage.locator(`text=${labelText}`).first().locator('xpath=following::div[@role="combobox"][1]'));
+    .locator('xpath=following::*[@role="combobox"][1]')
+    .or(evdrPage.locator(`text=${labelText}`).first().locator('xpath=following::*[@role="combobox"][1]'))
+    .first();
 
   if (!(await combobox.waitFor({ state: 'visible', timeout: 10000 }).then(() => true).catch(() => false))) {
+    if (required) throw new Error(`"${labelText}" is required, but its dropdown was not found on the Visa Form.`);
     console.log(`  ⚠️ "${labelText}" dropdown not found/visible — skipping.`);
     return;
   }
@@ -503,8 +521,15 @@ async function selectMuiDropdownByLabel(evdrPage, labelText, { matchLabel, rando
   await evdrPage.waitForTimeout(400);
 
   const options = evdrPage.locator('[role="option"], li[role="option"]').filter({ hasNotText: /^Select One$/i });
-  const optionCount = await options.count();
+  let optionCount = await options.count();
   if (optionCount === 0) {
+    // A type-to-search box only opens its list with the arrow key (or when typing), and may load it a moment later.
+    await combobox.press('ArrowDown').catch(() => { });
+    await options.first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => { });
+    optionCount = await options.count();
+  }
+  if (optionCount === 0) {
+    if (required) throw new Error(`"${labelText}" is required, but its list shows no options.`);
     console.log(`  ⚠️ No options found in the "${labelText}" dropdown.`);
     await evdrPage.keyboard.press('Escape').catch(() => { });
     return;
@@ -569,7 +594,8 @@ async function uploadViaLabel(evdrPage, labelText, filePath) {
 
 /** Clicks a locator only if it's currently visible; logs either way. */
 async function clickIfVisible(page, locator, label, timeout = 8000) {
-  if (await locator.isVisible({ timeout }).catch(() => false)) {
+  // isVisible() does not wait (its timeout is ignored), so wait for the button explicitly.
+  if (await locator.waitFor({ state: 'visible', timeout }).then(() => true, () => false)) {
     await locator.click();
     console.log(`✅ Clicked "${label}".`);
     await page.waitForLoadState('networkidle').catch(() => { });
@@ -593,7 +619,7 @@ async function submitEvdrAsAdmin(loggedInPage, referenceNo) {
 
   console.log(`🔎 Searching for Reference No.: "${referenceNo}"`);
   const searchInput = loggedInPage.locator('input[placeholder="Search" i]').first();
-  if (await searchInput.isVisible({ timeout: 10000 }).catch(() => false)) {
+  if (await searchInput.waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false).catch(() => false)) {
     await searchInput.fill(referenceNo);
     await searchInput.press('Enter');
     await loggedInPage.waitForLoadState('networkidle').catch(() => { });
@@ -643,4 +669,5 @@ async function submitEvdrAsAdmin(loggedInPage, referenceNo) {
   await loggedInPage.waitForTimeout(1500);
   await attachScreenshot(loggedInPage, 'evdr-admin-submitted');
   console.log('🎉 Admin-side eVDR submission complete.');
+  return true;
 }

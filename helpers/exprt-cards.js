@@ -82,7 +82,31 @@ function referencesForMsic(listJson, code) {
     .map(x => (x.expat_application || x).application_no);
 }
 
+// Licence cards (Licences listing) read differently from application cards, learned on demo (2 Jan 2027):
+// "EP 9UT6S5-JWO-01 KUCHING Block B, ... SUBMITTED Sector Services Job Position ... Approval Letter 9UT6S5 Indonesia".
+// The licence number is the approval letter number plus a suffix.
+function licenceNumberFromCard(text) {
+  const match = String(text || '').match(/\b([A-Z0-9]{6}-[A-Z0-9]{2,4}-\d{2})\b/);
+  return match ? match[1] : null;
+}
+
+// The status on a licence card. It is not the first word (the pass type is), so take the status word before "Sector".
+function licenceStatusFromCard(text) {
+  const match = String(text || '').match(/\b(PENDING ACTION|IN PROGRESS|SUBMITTED|APPROVED|REJECTED|EXPIRED)\s*Sector\b/i);
+  return match ? match[1].toUpperCase() : null;
+}
+
+// The Licences status tab a card status is listed under. Seen on demo: a SUBMITTED licence is under In Progress.
+const LICENCE_TAB_STATUSES = {
+  'Pending Action': ['PENDING ACTION'],
+  'In Progress': ['IN PROGRESS', 'SUBMITTED'],
+  Approved: ['APPROVED'],
+  Rejected: ['REJECTED'],
+};
+const licenceStatusInTab = (status, tab) => (LICENCE_TAB_STATUSES[tab] || []).includes(String(status || '').toUpperCase());
+
 module.exports = {
   referenceFromCard, statusFromCard, referenceFromForm, applicationIdFromUrl, referenceForId,
   typeFromCard, dateFromCard, msicFromCard, placeFromCard, isSorted, referencesForApplicant, referencesForMsic,
+  licenceNumberFromCard, licenceStatusFromCard, licenceStatusInTab,
 };

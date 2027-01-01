@@ -11,9 +11,10 @@
 const { test, expect, devices } = require('@playwright/test');
 const { testCase, recordTestData, attachScreenshot } = require('../helpers/test-case');
 const { loginToExprt } = require('../helpers/exprt-auth');
-const { CARD } = require('../helpers/exprt-cleanup');
+const { CARD, LICENCE_CARD } = require('../helpers/exprt-cleanup');
 const {
   referenceFromCard, statusFromCard, typeFromCard, dateFromCard, placeFromCard, isSorted, referencesForApplicant, referencesForMsic,
+  licenceNumberFromCard, licenceStatusFromCard, licenceStatusInTab,
 } = require('../helpers/exprt-cards');
 const { settle, resultCount, allCards, filterButton, filterMenu, FILTERS, chip, removeChip, sortBy, showStatus, search } = require('../helpers/exprt-lists');
 const DATA = require('./data/exprt-listing');
@@ -435,7 +436,13 @@ test.describe('Lists: filter, sort, pages and search', () => {
         await test.step(`Click ${status}`, async () => {
           await showStatus(page, status);
           const count = await resultCount(page);
-          for (const card of await page.locator(CARD).allInnerTexts()) expect(statusFromCard(card.replace(/\s+/g, ' '))).toBe(status.toUpperCase());
+          const cards = (await page.locator(LICENCE_CARD).allInnerTexts()).map(t => t.replace(/\s+/g, ' '));
+          expect(cards.length, `${status}: the number of licence cards differs from "N results"`).toBe(count);
+          for (const card of cards) {
+            const shown = licenceStatusFromCard(card);
+            expect(licenceStatusInTab(shown, status), `${licenceNumberFromCard(card)} (${shown}) under ${status}`).toBe(true);
+          }
+          if (count) recordTestData(`Licences ${status}`, cards.map(c => `${licenceNumberFromCard(c)} ${licenceStatusFromCard(c)}`).join(', '));
           sum += count;
         });
       }
