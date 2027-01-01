@@ -19,7 +19,7 @@
     "test:exprt:admin:headed": "playwright test --project=admin --no-deps --headed",
     "test:exprt:evdr": "playwright test --project=evdr --no-deps",
     "test:exprt:evdr:headed": "playwright test --project=evdr --no-deps --headed",
-    "test:exprt:unit": "node --test reporters/report-cleanup.unit.test.js reporters/report-name.unit.test.js helpers/exprt-cards.unit.test.js",
+    "test:exprt:unit": "node --test reporters/report-cleanup.unit.test.js reporters/report-name.unit.test.js reporters/report-summary.unit.test.js helpers/exprt-cards.unit.test.js",
     "test:exprt:list": "playwright test --list",
     "test:exprt:ui": "playwright test --ui",
     "report:exprt": "playwright show-report"
