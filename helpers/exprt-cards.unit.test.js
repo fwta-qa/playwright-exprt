@@ -101,3 +101,15 @@ test('reads the licence number and status from a licence card', () => {
   assert.ok(!licenceStatusInTab('SUBMITTED', 'Approved'));
   assert.ok(!licenceStatusInTab('SUBMITTED', 'Unknown tab'));
 });
+
+test('finds the applications of a division in the list data', () => {
+  const { referencesForDivision } = require('./exprt-cards');
+  const list = { expat_applications: [
+    { expat_application: { application_no: '9FY1MH', division: 'KUCHING' } },
+    { expat_application: { application_no: 'AAAAAA', division: 'Miri' } },
+    { expat_application: { application_no: 'BBBBBB', division: null } },
+    { expat_application: { application_no: 'CCCCCC', division: 'kuching' } },
+  ] };
+  assert.deepStrictEqual(referencesForDivision(list, 'KUCHING'), ['9FY1MH', 'CCCCCC']);
+  assert.deepStrictEqual(referencesForDivision(null, 'KUCHING'), []);
+});
