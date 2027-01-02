@@ -105,7 +105,18 @@ const LICENCE_TAB_STATUSES = {
 };
 const licenceStatusInTab = (status, tab) => (LICENCE_TAB_STATUSES[tab] || []).includes(String(status || '').toUpperCase());
 
+// From the list API: the applications whose division matches (any case). Used instead of the card text: a card
+// with several workers shows "Place of Employment -", while the Division filter still matches it (seen on demo,
+// 3 Jan 2027: 9FY1MH with 2 workers in Kuching).
+function referencesForDivision(listJson, division) {
+  const wanted = String(division || '').toUpperCase();
+  return ((listJson && listJson.expat_applications) || [])
+    .filter(x => String((x.expat_application || x).division || '').toUpperCase() === wanted)
+    .map(x => (x.expat_application || x).application_no);
+}
+
 module.exports = {
+  referencesForDivision,
   referenceFromCard, statusFromCard, referenceFromForm, applicationIdFromUrl, referenceForId,
   typeFromCard, dateFromCard, msicFromCard, placeFromCard, isSorted, referencesForApplicant, referencesForMsic,
   licenceNumberFromCard, licenceStatusFromCard, licenceStatusInTab,

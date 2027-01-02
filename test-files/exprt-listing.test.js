@@ -14,7 +14,7 @@ const { openExprt } = require('../helpers/exprt-auth');
 const { CARD, LICENCE_CARD } = require('../helpers/exprt-cleanup');
 const {
   referenceFromCard, statusFromCard, typeFromCard, dateFromCard, placeFromCard, isSorted, referencesForApplicant, referencesForMsic,
-  licenceNumberFromCard, licenceStatusFromCard, licenceStatusInTab,
+  licenceNumberFromCard, licenceStatusFromCard, licenceStatusInTab, referencesForDivision,
 } = require('../helpers/exprt-cards');
 const { settle, resultCount, allCards, filterButton, filterMenu, FILTERS, chip, removeChip, sortBy, showStatus, search } = require('../helpers/exprt-lists');
 const DATA = require('./data/exprt-listing');
@@ -128,13 +128,12 @@ test.describe('Lists: filter, sort, pages and search', () => {
       tag: ['@check', '@smoke'],
       data: `Division: ${DATA.DIVISION}`,
       actions: ['Click Filter > Division.', `Type ${DATA.DIVISION} and click it.`, 'Remove the chip with its X.'],
-      expected: `Only the applications whose Place of Employment is in ${DATA.DIVISION} are shown, with a chip; removing it shows every application again`,
+      expected: `Only the applications in Division ${DATA.DIVISION} are shown, with a chip; removing it shows every application again`,
     }),
     async () => {
-      const { total } = await openApplications();
-      const expected = refsOf((await allCards(page)).filter(c => (placeFromCard(c) || '').toUpperCase().includes(DATA.DIVISION)));
-      await page.goto(listUrl);
-      await resultCount(page);
+      // Expected from the list data: a card with several workers shows no single Place of Employment.
+      const { json, total } = await openApplications();
+      const expected = referencesForDivision(json, DATA.DIVISION);
       await FILTERS.division(page, DATA.DIVISION);
       const cards = await shownCards(`Division ${DATA.DIVISION}`);
       expect(sorted(refsOf(cards)), `The applications in ${DATA.DIVISION}`).toEqual(sorted(expected));
@@ -300,10 +299,11 @@ test.describe('Lists: filter, sort, pages and search', () => {
       expected: 'Both chips show and only applications matching both are listed; removing a chip leaves the other filter; with both removed every application shows',
     }),
     async () => {
-      const { total } = await openApplications();
+      const { json, total } = await openApplications();
       const cards = await allCards(page);
       const renew = refsOf(cards.filter(c => typeFromCard(c) === 'RENEW'));
-      const inDivision = refsOf(cards.filter(c => (placeFromCard(c) || '').toUpperCase().includes(DATA.DIVISION)));
+      // From the list data: a card with several workers shows no single Place of Employment (see TC-LIST-003).
+      const inDivision = referencesForDivision(json, DATA.DIVISION);
       const both = renew.filter(r => inDivision.includes(r));
       await page.goto(listUrl);
       await resultCount(page);

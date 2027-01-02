@@ -5,6 +5,7 @@ import { CONFIG, fullLoginFlow, waitForUrlOrRefresh, scaledTimeout } from '../he
 const { testCase, recordTestData, attachScreenshot } = require('../helpers/test-case');
 const { openExprt } = require('../helpers/exprt-auth');
 const { APPLICATION_SCENARIOS, describeApplication } = require('./data/exprt-scenarios');
+const { normalizeWorkers, decideMasco, describeWorker, workerMismatches, sectionTitle } = require('../helpers/exprt-workers');
 
 // ─── HELPERS ──────────────────────────────────────────────────────────────────
 
@@ -353,10 +354,11 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
       .or(targetPage.locator('text=+ Add New'))
       .first();
 
-    // Number of expatriate workers to add, controlled via EXPAT_COUNT env
-    // (defaults to 1). New applications show a type menu; renew applications
-    // skip that menu and open the expat modal directly.
-    const expatCount = Math.max(1, application.workers.length);
+    // The workers come from the scenario (helpers/exprt-workers.js): type, Job Position source, and how many
+    // qualifications, work experiences and local candidates each one gets. New applications show a type menu;
+    // renew applications skip that menu and open the expat modal directly.
+    const workers = normalizeWorkers(application);
+    const expatCount = workers.length;
     const isRenew = application.type === 'renew';
     console.log(`📋 Scenario: ${expatCount} expatriate worker(s) will be added.`);
     if (isRenew) {
@@ -364,7 +366,12 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
     }
 
     for (let expatIndex = 0; expatIndex < expatCount; expatIndex++) {
-    const workerRecord = { index: expatIndex + 1, type: null, name: null, nationality: null, status: 'not started' };
+    const worker = workers[expatIndex];
+    // What was actually filled in for this worker; compared with the scenario at the end (workerMismatches).
+    const workerRecord = {
+      index: expatIndex + 1, type: null, name: null, nationality: null, status: 'not started',
+      jobSource: null, qualificationsFilled: 0, experiencesFilled: 0, candidatesFilled: 0,
+    };
     reportData.expatriateWorkers.push(workerRecord);
 
     try {
@@ -380,7 +387,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
       let expatType = null;
       if (!isRenew) {
         // Each worker's category comes from the scenario ('specialist' | 'crossposting' | 'others').
-        expatType = application.workers[expatIndex];
+        expatType = worker.type;
 
         let expatOptionRegex;
         if (expatType === 'crossposting' || expatType === 'cross-posting') {
@@ -565,12 +572,13 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
       console.log(`  ➕ Filled Last Name: "${randomLastName}"`);
 
       // Helper: fill any labeled input inside the modal, using targetPage to avoid strict mode issues
-      const fillModalFieldIfEmpty = async (labelOrText, defaultValue, isTextarea = false, isDate = false) => {
+      // `scope` limits the search to one section (e.g. "Second Qualification"); default: the whole page.
+      const fillModalFieldIfEmpty = async (labelOrText, defaultValue, isTextarea = false, isDate = false, scope = targetPage) => {
         try {
           const selector = isTextarea
             ? `text=${labelOrText} >> xpath=following::textarea[1]`
             : `text=${labelOrText} >> xpath=following::input[1]`;
-          const input = targetPage.locator(selector).first();
+          const input = scope.locator(selector).first();
           await input.waitFor({ state: 'visible', timeout: 4000 }).catch(() => { });
           if (await input.isVisible()) {
             const val = await input.inputValue();
@@ -610,12 +618,12 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
       // always resolved to whichever option happened to sit first in the DOM,
       // not a random pick. Passing an explicit array and rolling the choice
       // here fixes that.)
-      const selectModalDropdown = async (labelOrText, optionChoices) => {
+      const selectModalDropdown = async (labelOrText, optionChoices, scope = targetPage) => {
         try {
           const choices = Array.isArray(optionChoices) ? optionChoices : [optionChoices];
           const chosenOption = choices[Math.floor(Math.random() * choices.length)];
 
-          const selectDiv = targetPage.locator(`text=${labelOrText} >> xpath=following::div[contains(@class,"MuiSelect-select")][1]`).first();
+          const selectDiv = scope.locator(`text=${labelOrText} >> xpath=following::div[contains(@class,"MuiSelect-select")][1]`).first();
           await selectDiv.waitFor({ state: 'visible', timeout: 4000 }).catch(() => { });
           if (await selectDiv.isVisible()) {
             await selectDiv.scrollIntoViewIfNeeded();
@@ -996,27 +1004,31 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
       const randomFieldOfStudy = fieldsOfStudy[Math.floor(Math.random() * fieldsOfStudy.length)];
 
       // ── Academic Qualification ──
+      // One section per qualification in the scenario (worker.qualifications). The first is always shown;
+      // "Add More Qualification" adds "Second Qualification", ... with the same fields. `scope` is that section.
+      const pick = list => list[Math.floor(Math.random() * list.length)];
+      const fillQualification = async (scope, n) => {
       await selectModalDropdown('Qualification', [
         'Graduate/Postgraduate Diploma',
         'Bachelor Honours Degree',
         'Professional Degree',
         'Masters',
         'PhD',
-      ]);
-      await fillModalFieldIfEmpty('Institution', randomInstitution);
-      await fillModalFieldIfEmpty('Year Awarded', randomYearAwarded);
-      await fillModalFieldIfEmpty('Field of Study', randomFieldOfStudy);
+      ], scope);
+      await fillModalFieldIfEmpty('Institution', n === 1 ? randomInstitution : pick(institutions), false, false, scope);
+      await fillModalFieldIfEmpty('Year Awarded', n === 1 ? randomYearAwarded : String(Number(randomYearAwarded) - 2 * (n - 1)), false, false, scope);
+      await fillModalFieldIfEmpty('Field of Study', n === 1 ? randomFieldOfStudy : pick(fieldsOfStudy), false, false, scope);
 
       // ── Proof of Qualification Upload ──
       try {
         const path = require('path');
         const pdfDir = path.dirname(CONFIG.pdfUploadPath || '');
         const qualificationPath = path.join(pdfDir, 'certifcate.png');
-        console.log(`📎 Uploading Proof of Qualification: ${qualificationPath}`);
+        console.log(`📎 Uploading Proof of Qualification ${n}: ${qualificationPath}`);
 
         // Click the "Upload Here" button which triggers a hidden file input
-        const uploadBtn = targetPage.locator('[role="dialog"]').getByRole('button', { name: /Upload Here/i }).first();
-        const qualFileInput = targetPage.locator('[role="dialog"] input[type="file"]').last();
+        const uploadBtn = (n === 1 ? targetPage.locator('[role="dialog"]') : scope).getByRole('button', { name: /Upload Here/i }).first();
+        const qualFileInput = (n === 1 ? targetPage.locator('[role="dialog"]') : scope).locator('input[type="file"]').last();
 
         // Try direct setInputFiles first; fall back to triggering via file chooser
         const fileChooserPromise = targetPage.waitForEvent('filechooser', { timeout: 5000 }).catch(() => null);
@@ -1032,7 +1044,27 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
         }
         await settle(targetPage, { minMs: 400 }); // was a fixed 800 ms pause
       } catch (e) {
-        console.log(`  ⚠️ Could not upload Proof of Qualification: ${e.message}`);
+        console.log(`  ⚠️ Could not upload Proof of Qualification ${n}: ${e.message}`);
+      }
+      // Counted only when the section really holds an institution.
+      const institution = await scope.locator('text=Institution >> xpath=following::input[1]').first().inputValue().catch(() => '');
+      if (institution.trim()) workerRecord.qualificationsFilled++;
+      };
+
+      await fillQualification(targetPage, 1);
+      for (let n = 2; n <= worker.qualifications; n++) {
+        try {
+          const title = sectionTitle('qualification', n);
+          console.log(`➕ Adding "${title}"...`);
+          await dialogModal.getByRole('button', { name: /Add More Qualification/i }).first().click();
+          const heading = dialogModal.getByText(title, { exact: true }).first();
+          await heading.waitFor({ state: 'visible', timeout: scaledTimeout(8000) });
+          await heading.scrollIntoViewIfNeeded();
+          // The section box holds its title row and then its fields (PersonalDetailsPage.js).
+          await fillQualification(heading.locator('xpath=../..'), n);
+        } catch (e) {
+          console.log(`  ⚠️ Could not add qualification ${n}: ${e.message}`);
+        }
       }
 
       // ── Save as Draft, then proceed with Next ─────────────────────────────
@@ -1259,14 +1291,15 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
 
         // 2. Target the custom "No" radio button block directly
         // This targets the div that contains the "No" paragraph text
-        const noRadioBlock = dialogModal.locator('div')
-          .filter({ hasText: /^No$/ })
+        // "Previous Employment in Malaysia with another Employer": since Oct 2026 the No / Yes choices are
+        // <button aria-pressed> elements (EmploymentHistoryPage.js, OptionCard), no longer plain divs.
+        const noRadioBlock = dialogModal.locator('button[aria-pressed]')
+          .filter({ hasText: /^\s*No\s*$/ })
           .first();
 
         await noRadioBlock.waitFor({ state: 'visible', timeout: 5000 });
 
-        // Check if the select icon is already active inside the "No" block
-        const isNoSelectedByDefault = await noRadioBlock.locator('img[src*="radiobtn_select.svg"]').count() > 0;
+        const isNoSelectedByDefault = (await noRadioBlock.getAttribute('aria-pressed')) === 'true';
 
         if (!isNoSelectedByDefault) {
           await noRadioBlock.scrollIntoViewIfNeeded();
@@ -1306,13 +1339,14 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
         console.log(`⚠️ Error on Employment History page: ${e.message}`);
       }
 
-      // Fill First Experience details
-      try {
-        console.log('📝 Starting to fill First Experience details...');
+      // Work experiences: as many as the scenario gives this worker (worker.experiences). The first section
+      // ("First Experience") was opened above with "Add work experience"; "Add more experience" adds the next.
+      // `scope` is one section: its title row and then its fields (EmploymentHistoryPage.js).
+      const fillExperience = async (scope, n) => {
 
         // Helper function to locate elements dynamically by handling the red asterisk
         const getFieldInput = (labelText, type = 'input') => {
-          return dialogModal
+          return scope
             .locator('label, p, span, div')
             .filter({ hasText: new RegExp(`^${labelText}\\s*\\*?$`, 'i') })
             .locator(`xpath=../descendant::${type}[1] | ../descendant::div[@role="combobox"][1]`)
@@ -1321,12 +1355,14 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
 
         // 1. Previous Company Name
         const companyInput = getFieldInput('Previous Company Name');
-        await companyInput.fill('SOCOE');
-        console.log('✓ Filled Previous Company Name: "SOCOE"');
+        const companyName = n === 1 ? 'SOCOE' : `SOCOE Partner ${n}`;
+        await companyInput.fill(companyName);
+        console.log(`✓ Filled Previous Company Name: "${companyName}"`);
 
         // 2. Work Duration (Random Month/Year Generator)
         // Generates random past years ensuring start is before end
-        const startYear = Math.floor(2020 + Math.random() * 3); // 2020 - 2022
+        // Each older experience gets earlier years (n = 2 is 4 years before n = 1), so they don't overlap.
+        const startYear = Math.floor(2020 + Math.random() * 3) - 4 * (n - 1); // 2020 - 2022 for the first
         const endYear = startYear + Math.floor(1 + Math.random() * 2); // 2021 - 2024
         const startMonth = String(Math.floor(1 + Math.random() * 12)).padStart(2, '0');
         const endMonth = String(Math.floor(1 + Math.random() * 12)).padStart(2, '0');
@@ -1335,7 +1371,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
         const endDateStr = `${endMonth}${endYear}`;
 
         // Locate the two date inputs inside the Work Duration container
-        const dateInputs = dialogModal.locator('text=Work Duration >> xpath=../descendant::input');
+        const dateInputs = scope.locator('text=Work Duration >> xpath=../descendant::input');
 
         // Fill From Date
         await dateInputs.nth(0).click();
@@ -1403,10 +1439,30 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
         console.log('✓ Left State / Province field empty.');
 
         await settle(targetPage, { minMs: 400 }); // was a fixed 1000 ms pause
-        console.log('✨ First Experience form section completely filled!');
+        // Counted only when the section really holds a company name.
+        const filledCompany = await getFieldInput('Previous Company Name').inputValue().catch(() => '');
+        if (filledCompany.trim()) workerRecord.experiencesFilled++;
+        console.log(`✨ ${sectionTitle('experience', n)} form section completely filled!`);
+      };
 
+      try {
+        console.log('📝 Starting to fill First Experience details...');
+        await fillExperience(dialogModal, 1);
       } catch (e) {
         console.log(`⚠️ Could not complete filling First Experience: ${e.message}`);
+      }
+      for (let n = 2; n <= worker.experiences; n++) {
+        try {
+          const title = sectionTitle('experience', n);
+          console.log(`➕ Adding "${title}"...`);
+          await dialogModal.getByRole('button', { name: /Add more experience/i }).first().click();
+          const heading = dialogModal.getByText(title, { exact: true }).first();
+          await heading.waitFor({ state: 'visible', timeout: scaledTimeout(8000) });
+          await heading.scrollIntoViewIfNeeded();
+          await fillExperience(heading.locator('xpath=../..'), n);
+        } catch (e) {
+          console.log(`⚠️ Could not complete filling work experience ${n}: ${e.message}`);
+        }
       }
 
       // ── 1. Save Page 2 Data and Navigate to Page 3 ──
@@ -1485,32 +1541,26 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
         await jobPopup.waitFor({ state: 'visible', timeout: 5000 });
         console.log('🎯 Job Selection Pop-up modal verified visible.');
 
-        // 3. Decide HOR vs MASCO for this worker.
-        // - "Others" type: the field only ever shows "Use HOR" — there is no
-        //   MASCO tab available at all, so always use HOR regardless of
-        //   random roll.
-        // - "Specialist" / "Cross-Posting" type: the field shows "Use HOR or
-        //   MASCO Code" — both options exist. Randomize between them when
-        //   HOR listings are actually available; if no HOR exists, MASCO is
-        //   the only usable option regardless of the random roll.
+        // 3. Decide HOR vs MASCO for this worker, from the scenario (worker.job, see helpers/exprt-workers.js):
+        // 'hor' or 'masco' as asked; 'random' picks one when both exist. An "Others" worker only has HOR,
+        // a renewal only has MASCO, and with no HOR listing only MASCO is left.
         const noHorIndicator = jobPopup.locator('text=No Hiring Outcome Reports available');
         const hasNoHor = await noHorIndicator.isVisible().catch(() => false);
-
-        let useMasco;
-        if (isRenew) {
-          useMasco = true;
-          console.log('📋 Renew application has no HOR report — using MASCO Code directly.');
-        } else if (expatType === 'others') {
-          useMasco = false;
-          console.log('📋 Expatriate type "Others" — MASCO Code is not available for this type, using HOR.');
-        } else if (hasNoHor) {
-          useMasco = true;
-          console.log('❌ No HOR available. Falling back to "Enter MASCO Code".');
-        } else {
-          useMasco = Math.random() < 0.5;
-          console.log(`🎲 HOR is available — randomly decided to use ${useMasco ? 'MASCO Code' : 'HOR'} for this worker.`);
+        // A HOR scenario with no HOR listing: use MASCO so the application stays valid, and skip the test at the end.
+        const horMissing = worker.job === 'hor' && hasNoHor;
+        if (horMissing) {
+          reportData.horMissing = true;
+          console.log('⚠️ The scenario asks for a Job Position from HOR, but the company has no Hiring Outcome Report; using MASCO.');
         }
-
+        // An "Others" worker only offers HOR: without an HOR listing its Job Position cannot be filled, so stop
+        // the application here and skip the test (seen on demo, 2 Jan 2027: "Found 0 HOR listing(s)").
+        if (expatType === 'others' && !isRenew && hasNoHor) {
+          reportData.horMissing = true;
+          reportData.horMissingStop = true;
+          throw new Error('An Others worker needs a Hiring Outcome Report (HOR), and the company has none');
+        }
+        const useMasco = decideMasco(horMissing ? { ...worker, job: 'random' } : worker, { isRenew, horAvailable: !hasNoHor, random: Math.random() });
+        console.log(`📋 Job Position for worker #${expatIndex + 1}: ${useMasco ? 'MASCO Code' : 'HOR'} (scenario: ${worker.job}${hasNoHor ? ', no HOR listing' : ''}).`);
         // Tracks whether HOR was actually used, since HOR auto-populates
         // Job Position AND Job Description (both shown greyed-out/locked in
         // the UI) — those two fields must be left untouched when true.
@@ -1565,6 +1615,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
           }
 
           console.log('✅ Clicked and assigned MASCO code item from the results list!');
+          workerRecord.jobSource = 'masco';
         } else {
           console.log('🔎 Using HOR — checking how many HOR listings are available...');
 
@@ -1607,6 +1658,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
 
           console.log('✅ Clicked and selected available HOR report entry.');
           usedHor = true;
+          workerRecord.jobSource = 'hor';
         }
 
         // Allow the popup modal frame to dismiss completely and return focus to main Page 3 fields
@@ -1843,6 +1895,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
 
       } catch (e) {
         console.log(`⚠️ Error on processing Page 3 operations: ${e.message}`);
+        if (reportData.horMissingStop) throw e; // nothing after this can work without a Job Position
       }
 
       // ── 3. Page 4: Supporting Documents ──
@@ -1993,24 +2046,20 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
       }
 
       // ── 5. Page 5: Local Understudy Candidates Section ─
-      // Only the first expatriate worker registers Local Understudy
-      // Candidates — ADD_LOCAL_CANDIDATES/CANDIDATE_COUNT apply once per
-      // application, not once per expat worker.
+      // Local Understudy Candidates: as many as the scenario gives this worker (0 = none).
       try {
         console.log('👥 Page 5: Processing Local Understudy Candidates...');
 
-        const shouldAddCandidates = expatIndex === 0 && application.candidates > 0;
-        const candidateTargetCount = application.candidates;
+        const candidateTargetCount = worker.candidates;
+        const shouldAddCandidates = candidateTargetCount > 0;
 
-        if (expatIndex !== 0) {
-          console.log(`⏭️ Skipping Local Understudy Candidates — only Worker #1 registers candidates (this is Worker #${expatIndex + 1}).`);
-          reportData.localUnderstudyCandidates.status = 'skipped (not first worker)';
-        } else if (!shouldAddCandidates) {
-          console.log('⏭️ The scenario has no local candidates. Skipping candidate forms.');
-          reportData.localUnderstudyCandidates.status = 'skipped (scenario has no candidates)';
+        if (!shouldAddCandidates) {
+          console.log(`⏭️ Worker #${expatIndex + 1} has no local candidates in the scenario. Skipping candidate forms.`);
+          // Keep the result of an earlier worker that did add candidates.
+          if (!reportData.localUnderstudyCandidates.attempted) reportData.localUnderstudyCandidates.status = 'skipped (scenario has no candidates)';
         } else {
           reportData.localUnderstudyCandidates.attempted = true;
-          reportData.localUnderstudyCandidates.count = candidateTargetCount;
+          reportData.localUnderstudyCandidates.count += candidateTargetCount;
           console.log(`📋 ENV requested to populate ${candidateTargetCount} candidate profile(s).`);
 
           for (let i = 0; i < candidateTargetCount; i++) {
@@ -2190,6 +2239,7 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
             }
 
             await settle(targetPage, { minMs: 400 }); // was a fixed 1000 ms pause
+            workerRecord.candidatesFilled++;
             console.log(`  ✓ Candidate #${i + 1} completed.`);
           }
         }
@@ -2246,7 +2296,9 @@ async function fillAndNavigateEXPRTForm(targetPage, application) {
       workerRecord.status = `failed: ${err.message}`;
       console.warn(`⚠️ Expatriate Worker #${expatIndex + 1} automation encountered an issue: ${err.message}`);
     }
+    if (reportData.horMissingStop) break; // an Others worker without HOR: the test is skipped, see below
     } // end for (expatIndex)
+    if (reportData.horMissingStop) return reportData;
 
     // ── Step 6: Additional Attachment (outer stepper page 3) ──
     await test.step('Additional Attachment uploads', async () => {
@@ -2536,13 +2588,12 @@ test.describe('AL application (employer)', () => {
         'Log in to SSO, choose the company and open EXPRT.',
         `Click "+" and choose ${application.type === 'renew' ? 'Renew' : 'New'} Application, then ${application.pass.toUpperCase()}.`,
         'Fill in Corporate Details (pages 1 and 2) and upload its documents.',
-        `Add ${application.workers.length} expatriate worker(s) and fill in each worker form.`,
-        ...(application.candidates ? [`Add ${application.candidates} Local Understudy Candidate(s) for the first worker.`] : []),
+        ...normalizeWorkers(application).map((w, i) => `Add expatriate worker ${i + 1} (${describeWorker(w)}) and fill in its form.`),
         'Upload the Additional Attachments.',
         `Sign the Employer's Declaration${application.submit ? ' and click Submit' : ''}.`,
       ],
       expected: application.submit
-        ? 'Every step saves and moves on; the application is submitted'
+        ? 'Every step saves and moves on, each worker has what the scenario asks for, and the application is submitted'
         : 'Every step saves and moves on; the application is created but not submitted',
       scenario:
         'The Application No. and ID are saved to .test-state/last-application-id.json as soon as the application is created, ' +
@@ -2553,12 +2604,15 @@ test.describe('AL application (employer)', () => {
     // fill with uploads) + candidates + attachments + declaration/signature.
     // A fixed timeout doesn't scale with the number of workers, so give a generous
     // base budget for one worker plus extra time per additional worker.
-    const expatCountForTimeout = Math.max(1, application.workers.length);
+    const scenarioWorkers = normalizeWorkers(application);
+    const expatCountForTimeout = scenarioWorkers.length;
+    // Each extra qualification, work experience or candidate is one more form section to fill.
+    const extraSections = scenarioWorkers.reduce((n, w) => n + (w.qualifications - 1) + (w.experiences - 1) + w.candidates, 0);
     // Also scaled by SLOW_NETWORK (via scaledTimeout) so a slow/flaky
     // connection gets a proportionally longer overall budget, not just
     // longer individual element waits — a run that keeps hitting retries
     // on every step needs more total time, not just more patience per step.
-    const dynamicTimeout = scaledTimeout(300000 + (expatCountForTimeout - 1) * 180000); // +3min per extra worker
+    const dynamicTimeout = scaledTimeout(300000 + (expatCountForTimeout - 1) * 180000 + extraSections * 60000); // +3 min per extra worker, +1 min per extra section
     test.setTimeout(dynamicTimeout);
     console.log(`⏱️ Test timeout set to ${dynamicTimeout / 1000}s for ${expatCountForTimeout} worker(s)${CONFIG.networkTimeoutMultiplier !== 1 ? ` (SLOW_NETWORK=${CONFIG.networkTimeoutMultiplier}x)` : ''}.`);
 
@@ -2569,8 +2623,7 @@ test.describe('AL application (employer)', () => {
       scenario: scenario.id,
       type: application.type,
       pass: application.pass,
-      workers: application.workers.join(', '),
-      candidates: application.candidates,
+      workers: scenarioWorkers.map(describeWorker).join(', '),
       submit: application.submit,
     };
 
@@ -2603,8 +2656,19 @@ test.describe('AL application (employer)', () => {
       console.log('✅ Form automated completely up to the submission phase!');
 
       await test.step('Verify every part of the application was filled in', async () => {
+        test.skip(!!reportData.horMissing,
+          `The company ${CONFIG.companyName} has no Hiring Outcome Report (HOR), so no Job Position could be chosen from HOR ` +
+          (reportData.horMissingStop ? '(an Others worker only offers HOR, so the application was left as a draft). ' : '(the application was completed with a MASCO Code instead). ') +
+          'Create an HOR for the company first.');
         const failed = failedPhases(reportData);
         expect(failed, `Parts of the application failed:\n${failed.join('\n')}`).toEqual([]);
+        // Each worker got what the scenario asked for: qualifications, work experiences, candidates, Job Position source.
+        // (Most form steps log a problem and carry on, so this is where a missing section is caught.)
+        const recorded = reportData.expatriateWorkers;
+        recordTestData('Filled per worker', recorded.map(w =>
+          `Worker ${w.index}: ${w.qualificationsFilled} qualification(s), ${w.experiencesFilled} experience(s), ${w.candidatesFilled} candidate(s), Job Position from ${w.jobSource ? w.jobSource.toUpperCase() : 'not recorded'}`).join('; '));
+        const mismatches = workerMismatches(scenarioWorkers, recorded);
+        expect(mismatches, `Workers not filled in as the scenario asks:\n${mismatches.join('\n')}`).toEqual([]);
         if (application.submit) expect(reportData.finalSubmit.status, 'The application should be submitted').toBe('submitted');
       });
 
